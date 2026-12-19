@@ -1,0 +1,78 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+  --gn-bg: #121016;
+  --gn-card: #1c1924;
+  --gn-elevated: #262232;
+  --gn-border: #332e42;
+  --gn-text: #faf6f0;
+  --gn-muted: #a69eb5;
+  --gn-amber: #f59e0b;
+  --gn-emerald: #34d399;
+  --gn-coral: #fb7185;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+  background-color: var(--gn-bg);
+  color: var(--gn-text);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  overscroll-behavior-y: none;
+}
+
+.safe-top {
+  padding-top: env(safe-area-inset-top);
+}
+
+.safe-bottom {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@keyframes gn-pop-in {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes gn-dice-spin {
+  0% {
+    transform: rotate(0deg) scale(1);
+  }
+  35% {
+    transform: rotate(-18deg) scale(1.12);
+  }
+  70% {
+    transform: rotate(22deg) scale(1.08);
+  }
+  100% {
+    transform: rotate(0deg) scale(1);
+  }
+}
+
+.animate-pop-in {
+  animation: gn-pop-in 0.24s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-dice-roll {
+  animation: gn-dice-spin 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+}
