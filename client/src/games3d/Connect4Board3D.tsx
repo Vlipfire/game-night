@@ -27,8 +27,10 @@ export interface ArcadeGameResult {
   note: string;
 }
 
+import type { ArcadePlayer } from '@shared/games/players';
+
 interface Connect4Board3DProps {
-  playerNames: [string, string];
+  players: ArcadePlayer[];
   cameraPreset: CameraPreset;
   onFinish: (result: ArcadeGameResult) => void;
   resetToken: number;
@@ -48,11 +50,12 @@ function rowToY(row: number): number {
 }
 
 export function Connect4Board3D({
-  playerNames,
+  players,
   cameraPreset,
   onFinish,
   resetToken,
 }: Connect4Board3DProps) {
+  const playerNames: [string, string] = [players[0]?.name ?? 'Player 1', players[1]?.name ?? 'Player 2'];
   const containerRef = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<Connect4State>(() => createConnect4State());
   const [hoverCol, setHoverCol] = useState<number>(3);
@@ -74,6 +77,37 @@ export function Connect4Board3D({
     setState(fresh);
     sceneApiRef.current?.syncBoard(fresh, false);
   }, [resetToken]);
+
+  // CPU Bot heuristic for Connect 4
+  useEffect(() => {
+    if (state.winner !== null) return;
+    const isBot = Boolean(players[state.currentPlayer - 1]?.isBot);
+    if (!isBot) return;
+    const timer = window.setTimeout(() => {
+      const cur = stateRef.current;
+      const validCols = Array.from({ length: CONNECT4_COLS }, (_, c) => c).filter(
+        (c) => getAvailableRow(cur.board, c) !== -1,
+      );
+      if (validCols.length === 0) return;
+      // Prefer winning move, then blocking opponent win, then center columns
+      const me = cur.currentPlayer;
+      const opp = me === 1 ? 2 : 1;
+      let chosen = validCols[0];
+      const winCol = validCols.find((c) => dropConnect4Disc(cur, c).winner === me);
+      const blockCol = validCols.find(
+        (c) => dropConnect4Disc({ ...cur, currentPlayer: opp }, c).winner === opp,
+      );
+      if (winCol !== undefined) chosen = winCol;
+      else if (blockCol !== undefined) chosen = blockCol;
+      else {
+        const order = [3, 2, 4, 1, 5, 0, 6];
+        chosen = order.find((c) => validCols.includes(c)) ?? validCols[0];
+      }
+      handleDrop(chosen);
+    }, 620);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.currentPlayer, state.winner, state.moves.length, players]);
 
   useEffect(() => {
     if (!orbitRef.current) return;

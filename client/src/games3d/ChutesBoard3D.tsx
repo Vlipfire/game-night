@@ -22,8 +22,10 @@ import {
 } from './sceneUtils';
 import { sfx } from './soundFx';
 
+import type { ArcadePlayer } from '@shared/games/players';
+
 interface ChutesBoard3DProps {
-  playerNames: [string, string];
+  players: ArcadePlayer[];
   cameraPreset: CameraPreset;
   onFinish: (result: ArcadeGameResult) => void;
   resetToken: number;
@@ -32,13 +34,20 @@ interface ChutesBoard3DProps {
 const TILE_SIZE = 0.92;
 const BOARD_SPAN = CHUTES_BOARD_SIZE * TILE_SIZE;
 
-function squareToWorld(sq: number, playerIndex: 0 | 1): THREE.Vector3 {
+function squareToWorld(sq: number, playerIndex: number): THREE.Vector3 {
   if (sq <= 0) {
-    return new THREE.Vector3(-BOARD_SPAN / 2 - 0.85, 0.25, BOARD_SPAN / 2 - 0.5 + playerIndex * 0.7);
+    return new THREE.Vector3(-BOARD_SPAN / 2 - 0.85, 0.25, BOARD_SPAN / 2 - 1.2 + playerIndex * 0.65);
   }
   const { row, col } = squareToGridCoords(sq);
-  const x = (col - (CHUTES_BOARD_SIZE - 1) / 2) * TILE_SIZE + (playerIndex === 0 ? -0.17 : 0.17);
-  const z = ((CHUTES_BOARD_SIZE - 1) / 2 - row) * TILE_SIZE;
+  const offsets: Array<[number, number]> = [
+    [-0.18, -0.18],
+    [0.18, -0.18],
+    [-0.18, 0.18],
+    [0.18, 0.18],
+  ];
+  const [ox, oz] = offsets[playerIndex % 4];
+  const x = (col - (CHUTES_BOARD_SIZE - 1) / 2) * TILE_SIZE + ox;
+  const z = ((CHUTES_BOARD_SIZE - 1) / 2 - row) * TILE_SIZE + oz;
   return new THREE.Vector3(x, 0.16, z);
 }
 
@@ -68,13 +77,14 @@ function buildPawn(colorHex: string): THREE.Group {
 }
 
 export function ChutesBoard3D({
-  playerNames,
+  players,
   cameraPreset,
   onFinish,
   resetToken,
 }: ChutesBoard3DProps) {
+  const playerNames = players.map((p) => p.name);
   const containerRef = useRef<HTMLDivElement>(null);
-  const [state, setState] = useState<ChutesState>(() => createChutesState());
+  const [state, setState] = useState<ChutesState>(() => createChutesState(Date.now(), players.length));
   const [animating, setAnimating] = useState(false);
   const stateRef = useRef(state);
   const orbitRef = useRef<OrbitController | null>(null);
@@ -87,12 +97,22 @@ export function ChutesBoard3D({
   stateRef.current = state;
 
   useEffect(() => {
-    const fresh = createChutesState();
+    const fresh = createChutesState(Date.now(), players.length);
     finishedReportedRef.current = false;
     setState(fresh);
     setAnimating(false);
     sceneApiRef.current?.resetVisuals(fresh);
-  }, [resetToken]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resetToken, players.length]);
+
+  // CPU Bot auto-roll
+  useEffect(() => {
+    if (state.winner !== null || animating) return;
+    if (!players[state.currentPlayer]?.isBot) return;
+    const timer = window.setTimeout(() => handleRoll(), 650);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.currentPlayer, state.turns, state.winner, animating, players]);
 
   useEffect(() => {
     if (!orbitRef.current) return;
@@ -256,10 +276,11 @@ export function ChutesBoard3D({
     }
 
     // Player Pawns
-    const pawns = [buildPawn('#f59e0b'), buildPawn('#fb7185')];
-    pawns[0].position.copy(squareToWorld(0, 0));
-    pawns[1].position.copy(squareToWorld(0, 1));
-    scene.add(pawns[0], pawns[1]);
+    const pawns = players.map((pl) => buildPawn(pl.colorHex));
+    pawns.forEach((p, i) => {
+      p.position.copy(squareToWorld(0, i));
+      scene.add(p);
+    });
 
     // 3D Tumbling Die on the side of the board
     const die = create3DDieMesh(0.88);
@@ -276,13 +297,14 @@ export function ChutesBoard3D({
       arc: number;
       sound?: 'hop' | 'ladder' | 'chute';
     }
-    let pawnAnim: { player: 0 | 1; segments: PathSeg[]; elapsed: number } | null = null;
+    let pawnAnim: { player: number; segments: PathSeg[]; elapsed: number } | null = null;
 
     const resetVisuals = (next: ChutesState) => {
       pawnAnim = null;
       diceAnim = null;
-      pawns[0].position.copy(squareToWorld(next.positions[0], 0));
-      pawns[1].position.copy(squareToWorld(next.positions[1], 1));
+      pawns.forEach((p, i) => {
+        p.position.copy(squareToWorld(next.positions[i] ?? 0, i));
+      });
       die.position.copy(dieRestPos);
     };
 
@@ -393,22 +415,21 @@ export function ChutesBoard3D({
 
       <aside className="flex shrink-0 flex-col gap-3 border-t border-[#2B2638] bg-[#16131C]/95 p-4 lg:w-72 lg:border-l lg:border-t-0">
         <div className="grid grid-cols-2 gap-2">
-          {[0, 1].map((idx) => (
+          {players.map((pl) => (
             <div
-              key={idx}
+              key={pl.index}
               className={`rounded-2xl border p-2.5 ${
-                state.currentPlayer === idx && state.winner === null
-                  ? idx === 0
-                    ? 'border-amber-400 bg-amber-500/15'
-                    : 'border-rose-400 bg-rose-500/15'
+                state.currentPlayer === pl.index && state.winner === null
+                  ? 'border-amber-400 bg-amber-500/15'
                   : 'border-[#332E42] bg-[#1C1924]'
               }`}
             >
-              <div className={`text-[11px] font-semibold ${idx === 0 ? 'text-amber-300' : 'text-rose-300'}`}>
-                {playerNames[idx]}
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#FAF6F0]">
+                <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: pl.colorHex }} />
+                <span className="truncate">{pl.name}</span>
               </div>
               <div className="text-2xl font-bold text-[#FAF6F0]">
-                {state.positions[idx] === 0 ? 'Start' : state.positions[idx]}
+                {(state.positions[pl.index] ?? 0) === 0 ? 'Start' : state.positions[pl.index]}
               </div>
             </div>
           ))}

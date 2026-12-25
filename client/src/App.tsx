@@ -36,6 +36,7 @@ import type { ArcadeGameResult } from './games3d/Connect4Board3D';
 import { LogView } from './components/LogView';
 import { PickView } from './components/PickView';
 import { PlayArcadeView, type ArcadeGameId } from './components/PlayArcadeView';
+import { QrSecretView } from './components/QrSecretView';
 import { SettingsModal } from './components/SettingsModal';
 import { ShelfView } from './components/ShelfView';
 import { StatsView } from './components/StatsView';
@@ -57,6 +58,18 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [preselectLogGameId, setPreselectLogGameId] = useState<string | null>(null);
   const [showInstallBanner, setShowInstallBanner] = useState(false);
+  const [secretHash, setSecretHash] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    return /^#(cn|ttr)=/.test(window.location.hash) ? window.location.hash : '';
+  });
+
+  useEffect(() => {
+    const onHash = () => {
+      setSecretHash(/^#(cn|ttr)=/.test(window.location.hash) ? window.location.hash : '');
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
 
   useEffect(() => {
     void initDataStore().then((s) => setSession(s));
@@ -169,6 +182,18 @@ export function App() {
   function handleDismissBanner() {
     setShowInstallBanner(false);
     safeSetFlag(IOS_BANNER_DISMISSED_KEY, true);
+  }
+
+  if (secretHash) {
+    return (
+      <QrSecretView
+        hash={secretHash}
+        onExit={() => {
+          window.history.replaceState(null, '', window.location.pathname + window.location.search);
+          setSecretHash('');
+        }}
+      />
+    );
   }
 
   if (!session) {

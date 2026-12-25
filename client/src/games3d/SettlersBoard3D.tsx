@@ -35,8 +35,10 @@ import {
 } from './sceneUtils';
 import { sfx } from './soundFx';
 
+import type { ArcadePlayer } from '@shared/games/players';
+
 interface SettlersBoard3DProps {
-  playerNames: [string, string];
+  players: ArcadePlayer[];
   cameraPreset: CameraPreset;
   onFinish: (result: ArcadeGameResult) => void;
   resetToken: number;
@@ -90,13 +92,16 @@ function createSettlementMesh(colorHex: string, isCity: boolean): THREE.Group {
 }
 
 export function SettlersBoard3D({
-  playerNames,
+  players,
   cameraPreset,
   onFinish,
   resetToken,
 }: SettlersBoard3DProps) {
+  const playerNames = players.map((p) => p.name);
   const containerRef = useRef<HTMLDivElement>(null);
-  const [state, setState] = useState<SettlerState>(() => createSettlersState());
+  const [state, setState] = useState<SettlerState>(() =>
+    createSettlersState(Math.random, Date.now(), players.length),
+  );
   const [buildMode, setBuildMode] = useState<BuildMode>(null);
   const [tradeOpen, setTradeOpen] = useState(false);
   const [tradeGive, setTradeGive] = useState<ResourceType>('wood');
@@ -131,14 +136,15 @@ export function SettlersBoard3D({
   }
 
   useEffect(() => {
-    const fresh = createSettlersState();
+    const fresh = createSettlersState(Math.random, Date.now(), players.length);
     finishedReportedRef.current = false;
     setState(fresh);
     setBuildMode(null);
     setTradeOpen(false);
     sceneApiRef.current?.rebuildIsland(fresh);
     sceneApiRef.current?.rebuildPieces(fresh, null);
-  }, [resetToken]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resetToken, players.length]);
 
   useEffect(() => {
     if (!orbitRef.current) return;
@@ -385,7 +391,7 @@ export function SettlersBoard3D({
         const rMesh = new THREE.Mesh(
           roadMeshGeo,
           new THREE.MeshStandardMaterial({
-            color: e.owner === 0 ? '#f59e0b' : '#fb7185',
+            color: players[e.owner]?.colorHex ?? '#f59e0b',
             roughness: 0.35,
           }),
         );
@@ -398,7 +404,7 @@ export function SettlersBoard3D({
       // Placed Settlements & Cities
       for (const v of next.vertices) {
         if (v.owner === null || !v.building) continue;
-        const color = v.owner === 0 ? '#f59e0b' : '#fb7185';
+        const color = players[v.owner]?.colorHex ?? '#f59e0b';
         const mesh = createSettlementMesh(color, v.building === 'city');
         mesh.position.set(v.x, 0.34, v.z);
         piecesGroup.add(mesh);
@@ -537,8 +543,6 @@ export function SettlersBoard3D({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const vp0 = useMemo(() => getPlayerVP(state, 0), [state]);
-  const vp1 = useMemo(() => getPlayerVP(state, 1), [state]);
   const hand = state.resources[state.currentPlayer];
 
   const canRoad = canAfford(hand, BUILD_COSTS.road);
@@ -567,31 +571,29 @@ export function SettlersBoard3D({
       <aside className="flex shrink-0 flex-col gap-2.5 overflow-y-auto border-t border-[#2B2638] bg-[#16131C]/95 p-3.5 lg:w-80 lg:border-l lg:border-t-0">
         {/* VP Scoreboard */}
         <div className="grid grid-cols-2 gap-2">
-          {[0, 1].map((idx) => {
-            const pIdx = idx as 0 | 1;
-            const vp = idx === 0 ? vp0 : vp1;
-            const active = state.currentPlayer === pIdx && state.phase !== 'finished';
+          {players.map((pl) => {
+            const vp = getPlayerVP(state, pl.index);
+            const active = state.currentPlayer === pl.index && state.phase !== 'finished';
             return (
               <div
-                key={idx}
-                className={`rounded-2xl border p-2.5 ${
+                key={pl.index}
+                className={`rounded-2xl border p-2 ${
                   active
-                    ? idx === 0
-                      ? 'border-amber-400 bg-amber-500/15'
-                      : 'border-rose-400 bg-rose-500/15'
+                    ? 'border-amber-400 bg-amber-500/15'
                     : 'border-[#332E42] bg-[#1C1924]'
                 }`}
               >
-                <div className={`truncate text-[11px] font-semibold ${idx === 0 ? 'text-amber-300' : 'text-rose-300'}`}>
-                  {playerNames[idx]}
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#FAF6F0]">
+                  <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: pl.colorHex }} />
+                  <span className="truncate">{pl.name}</span>
                 </div>
                 <div className="flex items-baseline gap-1">
-                  <span className="text-2xl font-bold text-[#FAF6F0]">{vp}</span>
-                  <span className="text-[11px] text-[#A69EB5]">/ {SETTLERS_WIN_VP} VP</span>
+                  <span className="text-xl font-bold text-[#FAF6F0]">{vp}</span>
+                  <span className="text-[10px] text-[#A69EB5]">/ {SETTLERS_WIN_VP} VP</span>
                 </div>
-                <div className="text-[10px] text-[#A69EB5]">
-                  Road {state.longestRoadLengths[pIdx]}
-                  {state.longestRoadOwner === pIdx ? ' · +2 Longest!' : ''}
+                <div className="text-[9.5px] text-[#A69EB5]">
+                  Road {state.longestRoadLengths[pl.index] ?? 0}
+                  {state.longestRoadOwner === pl.index ? ' · +2!' : ''}
                 </div>
               </div>
             );

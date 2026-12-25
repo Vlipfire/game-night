@@ -1,21 +1,49 @@
-import { Building2, Dices, Flag, Home, KeyRound, RotateCcw } from 'lucide-react';
+import {
+  ArrowLeftRight,
+  Building2,
+  Dices,
+  Flag,
+  Gavel,
+  Home,
+  KeyRound,
+  RotateCcw,
+  ShieldAlert,
+  X,
+} from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
+import type { ArcadePlayer } from '@shared/games/players';
 import {
   applyTycoonRoll,
   buildTycoonHouse,
   buyTycoonProperty,
   canBuildHouseOn,
+  canMortgageTile,
+  canSellHouseOn,
+  canUnmortgageTile,
   createTycoonState,
+  declareBankruptcy,
   endTycoonTurn,
+  executeTycoonTrade,
   finishByNetWorth,
   getNetWorth,
+  getTileRent,
+  getUnmortgageCost,
+  mortgageTycoonProperty,
+  passAuctionBid,
   passTycoonProperty,
   payTycoonBail,
+  placeAuctionBid,
+  resolveDebt,
+  sellTycoonHouse,
+  stepTycoonBot,
   tileIndexToRingCoords,
   TYCOON_BAIL,
   TYCOON_BOARD_SIZE,
   TYCOON_TILES,
+  unmortgageTycoonProperty,
+  useJailFreeCard,
+  type TycoonOptions,
   type TycoonState,
 } from '@shared/games/propertyTycoon';
 import type { ArcadeGameResult } from './Connect4Board3D';
@@ -31,177 +59,194 @@ import {
 import { sfx } from './soundFx';
 
 interface TycoonBoard3DProps {
-  playerNames: [string, string];
+  players: ArcadePlayer[];
+  options: TycoonOptions;
   cameraPreset: CameraPreset;
   onFinish: (result: ArcadeGameResult) => void;
   resetToken: number;
 }
 
-const CELL = 1.36;
-const RING_SPAN = 7 * CELL;
+const CELL = 1.02;
+const RING_SPAN = 11 * CELL;
 
-function tileWorldPos(index: number, playerOffset = 0, y = 0.2): THREE.Vector3 {
+function tileWorldPos(index: number, playerIndex = -1, y = 0.2): THREE.Vector3 {
   const { row, col } = tileIndexToRingCoords(index);
-  const x = (col - 3) * CELL + playerOffset;
-  const z = (row - 3) * CELL + (playerOffset !== 0 ? -playerOffset * 0.6 : 0);
+  let ox = 0;
+  let oz = 0;
+  if (playerIndex >= 0) {
+    const offsets: Array<[number, number]> = [
+      [-0.2, -0.2],
+      [0.2, -0.2],
+      [-0.2, 0.2],
+      [0.2, 0.2],
+    ];
+    [ox, oz] = offsets[playerIndex % 4];
+  }
+  const x = (col - 5) * CELL + ox;
+  const z = (row - 5) * CELL + oz;
   return new THREE.Vector3(x, y, z);
 }
 
-function createToken(player: 0 | 1): THREE.Group {
+function createToken(player: ArcadePlayer): THREE.Group {
   const g = new THREE.Group();
-  const color = player === 0 ? '#f59e0b' : '#fb7185';
-  const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.22, metalness: 0.45 });
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.14, 18), mat);
-  base.position.y = 0.07;
+  const mat = new THREE.MeshStandardMaterial({
+    color: player.colorHex,
+    roughness: 0.22,
+    metalness: 0.45,
+  });
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 0.1, 16), mat);
+  base.position.y = 0.05;
   base.castShadow = true;
-  if (player === 0) {
-    // Crown-like top hat token
-    const mid = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 0.34, 16), mat);
-    mid.position.y = 0.3;
+  if (player.index % 4 === 0) {
+    const mid = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 0.28, 14), mat);
+    mid.position.y = 0.22;
     mid.castShadow = true;
-    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.07, 16), mat);
-    brim.position.y = 0.46;
-    brim.castShadow = true;
+    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.05, 14), mat);
+    brim.position.y = 0.36;
     g.add(base, mid, brim);
-  } else {
-    // Faceted gem trophy token
-    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), mat);
-    gem.position.y = 0.38;
+  } else if (player.index % 4 === 1) {
+    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.17, 0), mat);
+    gem.position.y = 0.28;
     gem.castShadow = true;
     g.add(base, gem);
+  } else if (player.index % 4 === 2) {
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.36, 6), mat);
+    cone.position.y = 0.26;
+    cone.castShadow = true;
+    g.add(base, cone);
+  } else {
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.15, 16, 12), mat);
+    ball.position.y = 0.26;
+    ball.castShadow = true;
+    g.add(base, ball);
   }
   return g;
 }
 
 export function TycoonBoard3D({
-  playerNames,
+  players,
+  options,
   cameraPreset,
   onFinish,
   resetToken,
 }: TycoonBoard3DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [state, setState] = useState<TycoonState>(() => createTycoonState());
-  const [showBuildDrawer, setShowBuildDrawer] = useState(false);
+  const playerNames = useMemo(() => players.map((p) => p.name), [players]);
+
+  const [state, setState] = useState<TycoonState>(() =>
+    createTycoonState(Date.now(), playerNames, options),
+  );
+  const [manageOpen, setManageOpen] = useState(false);
+  const [tradeOpen, setTradeOpen] = useState(false);
+  const [inspectedTile, setInspectedTile] = useState<number | null>(null);
+  const [bidAmount, setBidAmount] = useState(20);
+  const [tradeTarget, setTradeTarget] = useState<number>(1);
+  const [offerTiles, setOfferTiles] = useState<number[]>([]);
+  const [requestTiles, setRequestTiles] = useState<number[]>([]);
+  const [offerCash, setOfferCash] = useState('0');
+  const [requestCash, setRequestCash] = useState('0');
   const [animating, setAnimating] = useState(false);
+
   const stateRef = useRef(state);
   const orbitRef = useRef<OrbitController | null>(null);
   const finishedReportedRef = useRef(false);
   const sceneApiRef = useRef<{
     syncBuildings: (next: TycoonState) => void;
-    animateMove: (next: TycoonState, player: 0 | 1, from: number, dice: [number, number]) => void;
+    animateMove: (next: TycoonState, player: number, from: number, dice: [number, number]) => void;
     resetVisuals: (next: TycoonState) => void;
   } | null>(null);
 
   stateRef.current = state;
 
-  function reportIfFinished(next: TycoonState) {
-    if (next.phase !== 'finished' || next.winner === null || finishedReportedRef.current) return;
-    finishedReportedRef.current = true;
-    sfx.victory();
-    const mins = Math.max(1, Math.round((Date.now() - next.startedAt) / 60000));
-    onFinish({
-      gameTitle: 'Property Tycoon (3D)',
-      outcome: next.winner === 'draw' ? 'tie' : next.winner === 0 ? 'player1' : 'player2',
-      scorePlayer1: getNetWorth(next, 0),
-      scorePlayer2: getNetWorth(next, 1),
-      durationMinutes: mins,
-      note: next.winReason ?? 'Fast 2-player tycoon match!',
-    });
-  }
-
   useEffect(() => {
-    const fresh = createTycoonState();
+    const fresh = createTycoonState(Date.now(), playerNames, options);
     finishedReportedRef.current = false;
     setState(fresh);
-    setShowBuildDrawer(false);
+    setManageOpen(false);
+    setTradeOpen(false);
+    setInspectedTile(null);
     setAnimating(false);
     sceneApiRef.current?.resetVisuals(fresh);
-  }, [resetToken]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resetToken, options.freeParkingJackpot]);
+
+  useEffect(() => {
+    if (state.phase !== 'finished' || state.winner === null || finishedReportedRef.current) return;
+    finishedReportedRef.current = true;
+    sfx.victory();
+    const mins = Math.max(1, Math.round((Date.now() - state.startedAt) / 60000));
+    onFinish({
+      gameTitle: 'Property Tycoon (Monopoly)',
+      outcome: state.winner === 'draw' ? 'tie' : state.winner === 0 ? 'player1' : 'player2',
+      scorePlayer1: getNetWorth(state, 0),
+      scorePlayer2: getNetWorth(state, 1),
+      durationMinutes: mins,
+      note: state.winReason ?? 'Official 40-tile Monopoly match!',
+    });
+  }, [state, onFinish]);
+
+  // Keep bid input ahead of current high bid
+  useEffect(() => {
+    if (state.auction) {
+      setBidAmount(Math.max(10, state.auction.highBid + 20));
+    }
+  }, [state.auction]);
+
+  // CPU Bot automation
+  const botActorIndex =
+    state.phase === 'auction' && state.auction
+      ? state.auction.activeBidders[state.auction.currentBidderPos]
+      : state.phase === 'debt' && state.pendingDebt
+        ? state.pendingDebt.debtor
+        : state.currentPlayer;
+  const isBotActor = state.phase !== 'finished' && Boolean(players[botActorIndex]?.isBot);
+
+  useEffect(() => {
+    if (!isBotActor || animating) return;
+    const timer = window.setTimeout(() => {
+      setState((cur) => {
+        const prevPos = cur.players[cur.currentPlayer]?.position ?? 0;
+        const next = stepTycoonBot(cur);
+        if (next.phase !== cur.phase && cur.phase === 'roll' && next.lastDice) {
+          sceneApiRef.current?.animateMove(next, cur.currentPlayer, prevPos, next.lastDice);
+        }
+        sceneApiRef.current?.syncBuildings(next);
+        return next;
+      });
+    }, 620);
+    return () => window.clearTimeout(timer);
+  }, [state, isBotActor, animating]);
 
   useEffect(() => {
     if (!orbitRef.current) return;
     if (cameraPreset === 'top') {
-      orbitRef.current.setPreset({ theta: 0, phi: 0.16, radius: 13.8, target: new THREE.Vector3(0, 0, 0) });
+      orbitRef.current.setPreset({ theta: 0, phi: 0.14, radius: 14.5, target: new THREE.Vector3(0, 0, 0) });
     } else if (cameraPreset === 'p1') {
-      orbitRef.current.setPreset({ theta: 0, phi: 0.85, radius: 11.8, target: new THREE.Vector3(0, 0, 0) });
+      orbitRef.current.setPreset({ theta: 0, phi: 0.8, radius: 13.0, target: new THREE.Vector3(0, 0, 0) });
     } else if (cameraPreset === 'p2') {
-      orbitRef.current.setPreset({ theta: Math.PI, phi: 0.85, radius: 11.8, target: new THREE.Vector3(0, 0, 0) });
+      orbitRef.current.setPreset({ theta: Math.PI, phi: 0.8, radius: 13.0, target: new THREE.Vector3(0, 0, 0) });
     } else {
-      orbitRef.current.setPreset({ theta: 0.48, phi: 0.78, radius: 13.2, target: new THREE.Vector3(0, 0, 0) });
+      orbitRef.current.setPreset({ theta: 0.45, phi: 0.76, radius: 14.2, target: new THREE.Vector3(0, 0, 0) });
     }
   }, [cameraPreset]);
+
+  useEffect(() => {
+    sceneApiRef.current?.syncBuildings(state);
+  }, [state]);
 
   function handleRoll() {
     const cur = stateRef.current;
     if (cur.phase !== 'roll' || animating) return;
     const d1 = 1 + Math.floor(Math.random() * 6);
     const d2 = 1 + Math.floor(Math.random() * 6);
-    const from = cur.positions[cur.currentPlayer];
-    const next = applyTycoonRoll(cur, d1, d2, playerNames);
+    const from = cur.players[cur.currentPlayer].position;
+    const next = applyTycoonRoll(cur, d1, d2);
     setAnimating(true);
     sfx.dice();
     setState(next);
     sceneApiRef.current?.animateMove(next, cur.currentPlayer, from, [d1, d2]);
-    sceneApiRef.current?.syncBuildings(next);
-
-    window.setTimeout(() => {
-      setAnimating(false);
-      if (next.phase === 'finished') reportIfFinished(next);
-    }, 900);
+    window.setTimeout(() => setAnimating(false), 780);
   }
-
-  function handleBuy() {
-    const next = buyTycoonProperty(stateRef.current, playerNames);
-    sfx.cash();
-    setState(next);
-    sceneApiRef.current?.syncBuildings(next);
-  }
-
-  function handlePass() {
-    const next = passTycoonProperty(stateRef.current, playerNames);
-    setState(next);
-  }
-
-  function handleBail() {
-    const next = payTycoonBail(stateRef.current, playerNames);
-    sfx.cash();
-    setState(next);
-  }
-
-  function handleBuild(tileIndex: number) {
-    const next = buildTycoonHouse(stateRef.current, tileIndex, playerNames);
-    sfx.build();
-    setState(next);
-    sceneApiRef.current?.syncBuildings(next);
-  }
-
-  function handleEndTurn() {
-    const next = endTycoonTurn(stateRef.current, playerNames);
-    setShowBuildDrawer(false);
-    setState(next);
-  }
-
-  function handleFinishNetWorth() {
-    if (!window.confirm('End match and determine winner by total net worth?')) return;
-    const next = finishByNetWorth(stateRef.current, playerNames);
-    setState(next);
-    reportIfFinished(next);
-  }
-
-  function handleRestart() {
-    const fresh = createTycoonState();
-    finishedReportedRef.current = false;
-    setState(fresh);
-    setShowBuildDrawer(false);
-    setAnimating(false);
-    sceneApiRef.current?.resetVisuals(fresh);
-  }
-
-  const buildableTiles = useMemo(
-    () =>
-      TYCOON_TILES.filter((t) => canBuildHouseOn(state, state.currentPlayer, t.index)),
-    [state],
-  );
 
   useEffect(() => {
     const container = containerRef.current;
@@ -210,46 +255,44 @@ export function TycoonBoard3D({
     const ctx = createTabletopScene(container);
     const { scene, camera, renderer } = ctx;
 
-    // Outer walnut board rim
     const base = new THREE.Mesh(
-      new THREE.BoxGeometry(RING_SPAN + 0.55, 0.28, RING_SPAN + 0.55),
-      new THREE.MeshStandardMaterial({ color: '#3b2419', roughness: 0.6 }),
+      new THREE.BoxGeometry(RING_SPAN + 0.6, 0.28, RING_SPAN + 0.6),
+      new THREE.MeshStandardMaterial({ color: '#3b2419', roughness: 0.62 }),
     );
     base.position.y = -0.02;
     base.castShadow = true;
     base.receiveShadow = true;
     scene.add(base);
 
-    // Emerald baize center felt
     const center = new THREE.Mesh(
-      new THREE.BoxGeometry(5 * CELL - 0.1, 0.12, 5 * CELL - 0.1),
-      new THREE.MeshStandardMaterial({ color: '#134e3b', roughness: 0.85 }),
+      new THREE.BoxGeometry(9 * CELL - 0.08, 0.12, 9 * CELL - 0.08),
+      new THREE.MeshStandardMaterial({ color: '#14533c', roughness: 0.88 }),
     );
     center.position.y = 0.08;
     center.receiveShadow = true;
     scene.add(center);
 
-    // Chance & Community Chest 3D Card Stacks in the center
+    // Chance & Community Chest 3D Decks
     const chestStack = new THREE.Mesh(
-      new THREE.BoxGeometry(1.7, 0.24, 1.1),
+      new THREE.BoxGeometry(1.9, 0.26, 1.2),
       new THREE.MeshStandardMaterial({ color: '#0284c7', roughness: 0.4 }),
     );
-    chestStack.position.set(-1.35, 0.24, -1.25);
+    chestStack.position.set(-2.0, 0.24, -1.9);
     chestStack.rotation.y = Math.PI / 4;
     chestStack.castShadow = true;
     scene.add(chestStack);
 
     const chanceStack = new THREE.Mesh(
-      new THREE.BoxGeometry(1.7, 0.24, 1.1),
+      new THREE.BoxGeometry(1.9, 0.26, 1.2),
       new THREE.MeshStandardMaterial({ color: '#ea580c', roughness: 0.4 }),
     );
-    chanceStack.position.set(1.35, 0.24, 1.25);
+    chanceStack.position.set(2.0, 0.24, 1.9);
     chanceStack.rotation.y = Math.PI / 4;
     chanceStack.castShadow = true;
     scene.add(chanceStack);
 
-    // 24 Perimeter Textured Tiles
-    const tileGeo = new THREE.BoxGeometry(CELL - 0.05, 0.1, CELL - 0.05);
+    const tileHitTargets: THREE.Mesh[] = [];
+    const tileGeo = new THREE.BoxGeometry(CELL - 0.04, 0.1, CELL - 0.04);
     for (const def of TYCOON_TILES) {
       const { side } = tileIndexToRingCoords(def.index);
       const isCorner =
@@ -264,23 +307,31 @@ export function TycoonBoard3D({
         tileGeo,
         new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55 }),
       );
-      mesh.position.copy(tileWorldPos(def.index, 0, 0.12));
+      mesh.position.copy(tileWorldPos(def.index, -1, 0.12));
       if (side === 'left') mesh.rotation.y = -Math.PI / 2;
       else if (side === 'top') mesh.rotation.y = Math.PI;
       else if (side === 'right') mesh.rotation.y = Math.PI / 2;
       mesh.receiveShadow = true;
+      mesh.userData = { tileIndex: def.index };
       scene.add(mesh);
+      tileHitTargets.push(mesh);
     }
 
-    // Group for ownership markers, houses & hotels
     const buildGroup = new THREE.Group();
     scene.add(buildGroup);
 
-    const markerGeo = new THREE.BoxGeometry(CELL - 0.28, 0.045, 0.14);
-    const houseGeo = new THREE.BoxGeometry(0.18, 0.18, 0.18);
-    const hotelGeo = new THREE.BoxGeometry(0.32, 0.34, 0.24);
-    const p1Mat = new THREE.MeshStandardMaterial({ color: '#f59e0b', roughness: 0.3 });
-    const p2Mat = new THREE.MeshStandardMaterial({ color: '#fb7185', roughness: 0.3 });
+    const markerGeo = new THREE.BoxGeometry(CELL - 0.18, 0.04, 0.1);
+    const houseGeo = new THREE.BoxGeometry(0.14, 0.14, 0.14);
+    const hotelGeo = new THREE.BoxGeometry(0.24, 0.26, 0.19);
+    const mortgagedOverlayGeo = new THREE.BoxGeometry(CELL - 0.08, 0.02, CELL - 0.08);
+    const mortgagedMat = new THREE.MeshStandardMaterial({
+      color: '#0f172a',
+      transparent: true,
+      opacity: 0.55,
+    });
+    const ownerMats = players.map(
+      (pl) => new THREE.MeshStandardMaterial({ color: pl.colorHex, roughness: 0.3 }),
+    );
     const houseMat = new THREE.MeshStandardMaterial({ color: '#22c55e', roughness: 0.35 });
     const hotelMat = new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.3 });
 
@@ -289,37 +340,41 @@ export function TycoonBoard3D({
       for (const def of TYCOON_TILES) {
         const prop = next.properties[def.index];
         if (!prop || prop.owner === null) continue;
-        const pos = tileWorldPos(def.index, 0, 0.19);
+        const pos = tileWorldPos(def.index, -1, 0.19);
         const { side } = tileIndexToRingCoords(def.index);
 
-        // Ownership ribbon strip
-        const strip = new THREE.Mesh(markerGeo, prop.owner === 0 ? p1Mat : p2Mat);
+        const strip = new THREE.Mesh(markerGeo, ownerMats[prop.owner]);
         strip.position.copy(pos);
-        if (side === 'bottom') strip.position.z += 0.52;
-        else if (side === 'top') strip.position.z -= 0.52;
+        if (side === 'bottom') strip.position.z += 0.42;
+        else if (side === 'top') strip.position.z -= 0.42;
         else if (side === 'left') {
-          strip.position.x -= 0.52;
+          strip.position.x -= 0.42;
           strip.rotation.y = Math.PI / 2;
         } else {
-          strip.position.x += 0.52;
+          strip.position.x += 0.42;
           strip.rotation.y = Math.PI / 2;
         }
         buildGroup.add(strip);
 
-        // 3D Houses or Hotel
+        if (prop.mortgaged) {
+          const ov = new THREE.Mesh(mortgagedOverlayGeo, mortgagedMat);
+          ov.position.set(pos.x, 0.185, pos.z);
+          buildGroup.add(ov);
+        }
+
         if (prop.houses === 5) {
           const hotel = new THREE.Mesh(hotelGeo, hotelMat);
-          hotel.position.set(pos.x, 0.34, pos.z);
+          hotel.position.set(pos.x, 0.31, pos.z);
           hotel.castShadow = true;
           buildGroup.add(hotel);
         } else if (prop.houses > 0) {
           for (let h = 0; h < prop.houses; h++) {
             const house = new THREE.Mesh(houseGeo, houseMat);
-            const offset = (h - (prop.houses - 1) / 2) * 0.24;
+            const off = (h - (prop.houses - 1) / 2) * 0.18;
             house.position.set(
-              pos.x + (side === 'bottom' || side === 'top' ? offset : 0),
-              0.27,
-              pos.z + (side === 'left' || side === 'right' ? offset : 0),
+              pos.x + (side === 'bottom' || side === 'top' ? off : 0),
+              0.25,
+              pos.z + (side === 'left' || side === 'right' ? off : 0),
             );
             house.castShadow = true;
             buildGroup.add(house);
@@ -328,24 +383,23 @@ export function TycoonBoard3D({
       }
     };
 
-    // Tokens
-    const tokens = [createToken(0), createToken(1)];
-    tokens[0].position.copy(tileWorldPos(0, -0.22, 0.17));
-    tokens[1].position.copy(tileWorldPos(0, 0.22, 0.17));
-    scene.add(tokens[0], tokens[1]);
+    const tokens = players.map((pl) => createToken(pl));
+    tokens.forEach((tk, i) => {
+      tk.position.copy(tileWorldPos(0, i, 0.17));
+      scene.add(tk);
+    });
 
-    // Twin 3D Dice
-    const die1 = create3DDieMesh(0.58);
-    const die2 = create3DDieMesh(0.58);
-    const d1Rest = new THREE.Vector3(-0.55, 0.44, 0.0);
-    const d2Rest = new THREE.Vector3(0.55, 0.44, 0.0);
+    const die1 = create3DDieMesh(0.56);
+    const die2 = create3DDieMesh(0.56);
+    const d1Rest = new THREE.Vector3(-0.55, 0.42, 0);
+    const d2Rest = new THREE.Vector3(0.55, 0.42, 0);
     die1.position.copy(d1Rest);
     die2.position.copy(d2Rest);
     scene.add(die1, die2);
 
     let diceAnim: { elapsed: number; dur: number; e1: THREE.Euler; e2: THREE.Euler } | null = null;
     let tokenAnim: {
-      player: 0 | 1;
+      player: number;
       steps: Array<{ from: THREE.Vector3; to: THREE.Vector3 }>;
       elapsed: number;
     } | null = null;
@@ -353,47 +407,61 @@ export function TycoonBoard3D({
     const resetVisuals = (next: TycoonState) => {
       diceAnim = null;
       tokenAnim = null;
-      tokens[0].position.copy(tileWorldPos(next.positions[0], -0.22, 0.17));
-      tokens[1].position.copy(tileWorldPos(next.positions[1], 0.22, 0.17));
+      tokens.forEach((tk, i) => {
+        tk.visible = !next.players[i]?.bankrupt;
+        tk.position.copy(tileWorldPos(next.players[i]?.position ?? 0, i, 0.17));
+      });
       die1.position.copy(d1Rest);
       die2.position.copy(d2Rest);
       syncBuildings(next);
     };
 
-    const animateMove = (next: TycoonState, player: 0 | 1, from: number, dice: [number, number]) => {
+    const animateMove = (next: TycoonState, player: number, from: number, dice: [number, number]) => {
       diceAnim = {
         elapsed: 0,
-        dur: 0.48,
+        dur: 0.46,
         e1: getDieEulerForValue(dice[0]),
         e2: getDieEulerForValue(dice[1]),
       };
-      const target = next.positions[player];
-      const off = player === 0 ? -0.22 : 0.22;
+      tokens.forEach((tk, i) => {
+        tk.visible = !next.players[i]?.bankrupt;
+      });
+      const target = next.players[player].position;
       const steps: Array<{ from: THREE.Vector3; to: THREE.Vector3 }> = [];
       let cur = from;
       let guard = 0;
       while (cur !== target && guard < TYCOON_BOARD_SIZE) {
         const nxt = (cur + 1) % TYCOON_BOARD_SIZE;
-        steps.push({ from: tileWorldPos(cur, off, 0.17), to: tileWorldPos(nxt, off, 0.17) });
+        steps.push({ from: tileWorldPos(cur, player, 0.17), to: tileWorldPos(nxt, player, 0.17) });
         cur = nxt;
         guard++;
       }
       if (steps.length > 0 && steps.length <= 12) {
-        tokenAnim = { player, steps, elapsed: -0.35 };
+        tokenAnim = { player, steps, elapsed: -0.3 };
       } else {
-        // Direct jump (e.g., Go to Jail or card teleport)
-        tokens[player].position.copy(tileWorldPos(target, off, 0.17));
+        tokens[player].position.copy(tileWorldPos(target, player, 0.17));
       }
     };
 
     sceneApiRef.current = { syncBuildings, animateMove, resetVisuals };
     syncBuildings(stateRef.current);
 
+    const raycaster = new THREE.Raycaster();
     const orbit = attachOrbitController(
       renderer.domElement,
       camera,
-      { theta: 0.48, phi: 0.78, radius: 13.2, target: new THREE.Vector3(0, 0, 0) },
-      { minRadius: 7, maxRadius: 21 },
+      { theta: 0.45, phi: 0.76, radius: 14.2, target: new THREE.Vector3(0, 0, 0) },
+      {
+        minRadius: 7,
+        maxRadius: 23,
+        onTap: (x, y) => {
+          raycaster.setFromCamera(new THREE.Vector2(x, y), camera);
+          const hits = raycaster.intersectObjects(tileHitTargets);
+          if (hits.length > 0) {
+            setInspectedTile(hits[0].object.userData.tileIndex as number);
+          }
+        },
+      },
     );
     orbitRef.current = orbit;
 
@@ -409,9 +477,7 @@ export function TycoonBoard3D({
         const p = Math.min(1, diceAnim.elapsed / diceAnim.dur);
         if (p < 1) {
           die1.rotation.x += dt * 15;
-          die1.rotation.z += dt * 11;
           die2.rotation.y += dt * 14;
-          die2.rotation.x += dt * 12;
           const jump = Math.sin(p * Math.PI) * 1.4;
           die1.position.y = d1Rest.y + jump;
           die2.position.y = d2Rest.y + jump * 0.9;
@@ -431,10 +497,9 @@ export function TycoonBoard3D({
           if (!seg) {
             tokenAnim = null;
           } else {
-            const dur = 0.085;
-            const t = Math.min(1, tokenAnim.elapsed / dur);
+            const t = Math.min(1, tokenAnim.elapsed / 0.07);
             tokens[tokenAnim.player].position.lerpVectors(seg.from, seg.to, t);
-            tokens[tokenAnim.player].position.y += Math.sin(t * Math.PI) * 0.32;
+            tokens[tokenAnim.player].position.y += Math.sin(t * Math.PI) * 0.28;
             if (t >= 1) {
               tokenAnim.steps.shift();
               tokenAnim.elapsed = 0;
@@ -457,48 +522,73 @@ export function TycoonBoard3D({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const curP = state.players[state.currentPlayer];
   const pendingDef =
     state.pendingPurchaseTile !== null ? TYCOON_TILES[state.pendingPurchaseTile] : null;
-  const nw0 = getNetWorth(state, 0);
-  const nw1 = getNetWorth(state, 1);
+  const auctionDef = state.auction ? TYCOON_TILES[state.auction.tileIndex] : null;
+  const auctionBidderIdx = state.auction
+    ? state.auction.activeBidders[state.auction.currentBidderPos]
+    : -1;
+  const ownedTiles = TYCOON_TILES.filter((t) => state.properties[t.index]?.owner === curP.index);
+  const inspectedDef = inspectedTile !== null ? TYCOON_TILES[inspectedTile] : null;
+  const otherPlayers = state.players.filter((p) => !p.bankrupt && p.index !== curP.index);
+  const activeTradeTarget = otherPlayers.find((p) => p.index === tradeTarget) ?? otherPlayers[0];
 
   return (
     <div className="flex h-full w-full flex-col lg:flex-row">
       <div className="relative min-h-[380px] flex-1 overflow-hidden">
         <div ref={containerRef} className="h-full w-full" />
-        {/* Floating Free Parking Pot badge */}
-        <div className="pointer-events-none absolute left-3 top-3 rounded-xl border border-emerald-500/40 bg-[#121016]/85 px-2.5 py-1 text-xs font-semibold text-emerald-300 backdrop-blur">
-          Free Parking Pot: ${state.freeParkingPot}
+        <div className="pointer-events-none absolute left-3 top-3 flex flex-wrap gap-1.5 text-[11px] font-semibold">
+          <span className="rounded-xl border border-[#332E42] bg-[#121016]/85 px-2.5 py-1 text-[#E8E0F2] backdrop-blur">
+            🏠 {state.bankHouses} · 🏨 {state.bankHotels}
+          </span>
+          {options.freeParkingJackpot && (
+            <span className="rounded-xl border border-emerald-500/40 bg-[#121016]/85 px-2.5 py-1 text-emerald-300 backdrop-blur">
+              Jackpot: ${state.freeParkingPot}
+            </span>
+          )}
+          <span className="rounded-xl border border-[#332E42] bg-[#121016]/85 px-2.5 py-1 text-[#A69EB5] backdrop-blur">
+            Tap any tile for Deed
+          </span>
         </div>
       </div>
 
-      <aside className="flex shrink-0 flex-col gap-2.5 overflow-y-auto border-t border-[#2B2638] bg-[#16131C]/95 p-3.5 lg:w-80 lg:border-l lg:border-t-0">
-        {/* Player Cash / Net Worth Strip */}
-        <div className="grid grid-cols-2 gap-2">
-          {[0, 1].map((idx) => {
-            const pIdx = idx as 0 | 1;
-            const nw = idx === 0 ? nw0 : nw1;
-            const propCount = Object.values(state.properties).filter((p) => p.owner === pIdx).length;
-            const active = state.currentPlayer === pIdx && state.phase !== 'finished';
+      {/* Right Tablet HUD */}
+      <aside className="flex shrink-0 flex-col gap-2 overflow-y-auto border-t border-[#2B2638] bg-[#16131C]/95 p-3 lg:w-84 lg:border-l lg:border-t-0">
+        {/* Players Strip */}
+        <div className="grid grid-cols-2 gap-1.5">
+          {state.players.map((pl) => {
+            const active = pl.index === state.currentPlayer && state.phase !== 'finished';
+            const nw = getNetWorth(state, pl.index);
             return (
               <div
-                key={idx}
-                className={`rounded-2xl border p-2.5 ${
-                  active
-                    ? idx === 0
+                key={pl.index}
+                className={`rounded-xl border p-2 ${
+                  pl.bankrupt
+                    ? 'border-[#2B2638] bg-[#16131C] opacity-40'
+                    : active
                       ? 'border-amber-400 bg-amber-500/15'
-                      : 'border-rose-400 bg-rose-500/15'
-                    : 'border-[#332E42] bg-[#1C1924]'
+                      : 'border-[#332E42] bg-[#1C1924]'
                 }`}
               >
-                <div className={`flex items-center justify-between text-[11px] font-semibold ${idx === 0 ? 'text-amber-300' : 'text-rose-300'}`}>
-                  <span className="truncate">{playerNames[idx]}</span>
-                  {state.inJail[pIdx] && <span className="rounded bg-red-500/20 px-1 text-[9px] text-red-300">JAIL</span>}
+                <div className="flex items-center justify-between gap-1 text-[11px] font-bold">
+                  <span className="flex items-center gap-1 truncate text-[#FAF6F0]">
+                    <span
+                      className="h-2.5 w-2.5 shrink-0 rounded-full"
+                      style={{ backgroundColor: players[pl.index].colorHex }}
+                    />
+                    {pl.name}
+                  </span>
+                  {pl.inJail && <span className="rounded bg-red-500/25 px-1 text-[9px] text-red-300">JAIL</span>}
+                  {pl.bankrupt && <span className="text-[9px] text-red-400">OUT</span>}
                 </div>
-                <div className="text-xl font-bold text-[#FAF6F0]">${state.cash[pIdx]}</div>
-                <div className="text-[10px] text-[#A69EB5]">
-                  {propCount} deeds · NW ${nw}
+                <div className="mt-0.5 flex items-baseline justify-between">
+                  <span className="text-lg font-bold text-[#FAF6F0]">${pl.cash}</span>
+                  <span className="text-[10px] text-[#A69EB5]">NW ${nw}</span>
                 </div>
+                {pl.jailFreeCards > 0 && (
+                  <div className="text-[9px] text-sky-300">🎫 {pl.jailFreeCards} Jail Free</div>
+                )}
               </div>
             );
           })}
@@ -506,26 +596,41 @@ export function TycoonBoard3D({
 
         {/* Active Card Toast */}
         {state.activeCard && (
-          <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 p-2.5 text-xs text-amber-100">
-            <div className="font-bold uppercase tracking-wider text-amber-300">
-              {state.activeCard.deck === 'chance' ? 'Chance' : 'Community Chest'}
-            </div>
-            <div className="mt-0.5">{state.activeCard.text}</div>
+          <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 p-2 text-xs text-amber-100">
+            <span className="font-bold uppercase text-amber-300">
+              {state.activeCard.deck === 'chance' ? 'Chance: ' : 'Chest: '}
+            </span>
+            {state.activeCard.text}
           </div>
         )}
 
-        {/* Turn Controls */}
-        {state.phase === 'roll' && (
-          <div className="space-y-2">
-            {state.inJail[state.currentPlayer] && state.cash[state.currentPlayer] >= TYCOON_BAIL && (
-              <button
-                type="button"
-                onClick={handleBail}
-                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-sky-400/40 bg-sky-500/15 px-3 py-2 text-xs font-semibold text-sky-200"
-              >
-                <KeyRound className="h-3.5 w-3.5" />
-                Pay ${TYCOON_BAIL} Bail to Leave Jail
-              </button>
+        {/* Roll Phase */}
+        {state.phase === 'roll' && !isBotActor && (
+          <div className="space-y-1.5">
+            {curP.inJail && (
+              <div className="grid grid-cols-2 gap-1.5">
+                {curP.jailFreeCards > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setState((s) => useJailFreeCard(s))}
+                    className="rounded-xl border border-sky-400/40 bg-sky-500/15 py-2 text-[11px] font-semibold text-sky-200"
+                  >
+                    Use Jail Free Card
+                  </button>
+                )}
+                {curP.cash >= TYCOON_BAIL && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sfx.cash();
+                      setState((s) => payTycoonBail(s));
+                    }}
+                    className="flex items-center justify-center gap-1 rounded-xl border border-sky-400/40 bg-sky-500/15 py-2 text-[11px] font-semibold text-sky-200"
+                  >
+                    <KeyRound className="h-3 w-3" /> Pay ${TYCOON_BAIL}
+                  </button>
+                )}
+              </div>
             )}
             <button
               type="button"
@@ -534,98 +639,187 @@ export function TycoonBoard3D({
               className="flex w-full items-center justify-center gap-2 rounded-2xl bg-amber-500 px-4 py-3 text-sm font-bold text-[#14111A] active:scale-[0.98] disabled:opacity-40"
             >
               <Dices className="h-4 w-4" />
-              {animating ? 'Rolling…' : `Roll Dice (${playerNames[state.currentPlayer]})`}
+              {animating ? 'Rolling…' : `Roll Dice (${curP.name})`}
             </button>
           </div>
         )}
 
-        {state.phase === 'decision' && pendingDef && (
+        {/* Decision: Buy or Auction */}
+        {state.phase === 'decision' && pendingDef && !isBotActor && (
           <div className="rounded-2xl border border-amber-400/40 bg-[#1C1924] p-3">
             <div className="flex items-center gap-2">
               {pendingDef.colorHex && (
-                <span
-                  className="h-3.5 w-3.5 rounded"
-                  style={{ backgroundColor: pendingDef.colorHex }}
-                />
+                <span className="h-3.5 w-3.5 rounded" style={{ backgroundColor: pendingDef.colorHex }} />
               )}
               <span className="text-sm font-bold text-[#FAF6F0]">{pendingDef.name}</span>
             </div>
-            <div className="mt-1 text-xs text-[#C8C0D6]">
-              Price: <strong className="text-amber-300">${pendingDef.price}</strong> · Base rent ${pendingDef.baseRent}
+            <div className="mt-0.5 text-xs text-[#C8C0D6]">
+              Price <strong className="text-amber-300">${pendingDef.price}</strong> · Mortgage ${pendingDef.mortgageValue}
             </div>
-            <div className="mt-2.5 grid grid-cols-2 gap-2">
+            <div className="mt-2 grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={handleBuy}
-                className="rounded-xl bg-emerald-500 px-3 py-2 text-xs font-bold text-[#0F1B15]"
+                onClick={() => {
+                  sfx.cash();
+                  setState((s) => buyTycoonProperty(s));
+                }}
+                className="rounded-xl bg-emerald-500 py-2 text-xs font-bold text-[#0F1B15]"
               >
-                Buy (${pendingDef.price})
+                Buy ${pendingDef.price}
               </button>
               <button
                 type="button"
-                onClick={handlePass}
-                className="rounded-xl border border-[#332E42] bg-[#262232] px-3 py-2 text-xs font-semibold text-[#E8E0F2]"
+                onClick={() => setState((s) => passTycoonProperty(s))}
+                className="flex items-center justify-center gap-1 rounded-xl border border-[#332E42] bg-[#262232] py-2 text-xs font-semibold text-amber-200"
               >
-                Pass
+                <Gavel className="h-3.5 w-3.5" /> Auction
               </button>
             </div>
           </div>
         )}
 
-        {state.phase === 'end_turn' && (
+        {/* Official Auction Phase */}
+        {state.phase === 'auction' && state.auction && auctionDef && (
+          <div className="space-y-2 rounded-2xl border border-amber-400/60 bg-amber-500/10 p-3 text-xs">
+            <div className="flex items-center gap-1.5 font-bold text-amber-300">
+              <Gavel className="h-4 w-4" />
+              Auction: {auctionDef.name}
+            </div>
+            <div className="text-[#FAF6F0]">
+              High bid: <strong>${state.auction.highBid}</strong>
+              {state.auction.highBidder !== null
+                ? ` (${state.players[state.auction.highBidder].name})`
+                : ' (none)'}
+            </div>
+            {!isBotActor && auctionBidderIdx >= 0 && (
+              <>
+                <div className="font-semibold text-amber-200">
+                  {state.players[auctionBidderIdx].name}&apos;s turn to bid:
+                </div>
+                <div className="flex gap-1.5">
+                  <input
+                    type="number"
+                    min={state.auction.highBid + 1}
+                    max={state.players[auctionBidderIdx].cash}
+                    value={bidAmount}
+                    onChange={(e) => setBidAmount(Number(e.target.value))}
+                    className="w-24 rounded-lg border border-[#332E42] bg-[#262232] px-2 py-1.5 text-xs font-bold text-[#FAF6F0]"
+                  />
+                  <button
+                    type="button"
+                    disabled={
+                      bidAmount <= state.auction.highBid ||
+                      bidAmount > state.players[auctionBidderIdx].cash
+                    }
+                    onClick={() => setState((s) => placeAuctionBid(s, bidAmount))}
+                    className="flex-1 rounded-lg bg-emerald-500 py-1.5 font-bold text-[#0F1B15] disabled:opacity-35"
+                  >
+                    Bid ${bidAmount}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setState((s) => passAuctionBid(s))}
+                    className="rounded-lg border border-[#332E42] bg-[#262232] px-2.5 py-1.5 font-semibold"
+                  >
+                    Fold
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        {/* Official Debt Resolution Phase */}
+        {state.phase === 'debt' && state.pendingDebt && (
+          <div className="space-y-2 rounded-2xl border border-red-400/60 bg-red-500/10 p-3 text-xs">
+            <div className="flex items-center gap-1.5 font-bold text-red-300">
+              <ShieldAlert className="h-4 w-4" />
+              Debt: {state.players[state.pendingDebt.debtor].name} owes ${state.pendingDebt.amount}
+            </div>
+            <div className="text-[#E8E0F2]">
+              Cash: ${state.players[state.pendingDebt.debtor].cash}. Sell houses or mortgage properties to pay!
+            </div>
+            {!isBotActor && (
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  disabled={state.players[state.pendingDebt.debtor].cash < state.pendingDebt.amount}
+                  onClick={() => {
+                    sfx.cash();
+                    setState((s) => resolveDebt(s));
+                  }}
+                  className="rounded-xl bg-emerald-500 py-2 font-bold text-[#0F1B15] disabled:opacity-35"
+                >
+                  Pay Debt
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setManageOpen(true)}
+                  className="rounded-xl border border-amber-400/40 bg-amber-500/15 py-2 font-semibold text-amber-200"
+                >
+                  Raise Cash
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setState((s) => declareBankruptcy(s))}
+                  className="col-span-2 rounded-xl border border-red-500/40 bg-red-600/20 py-1.5 font-bold text-red-200"
+                >
+                  Declare Bankruptcy
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* End Turn */}
+        {state.phase === 'end_turn' && !isBotActor && (
           <button
             type="button"
-            onClick={handleEndTurn}
-            className="w-full rounded-2xl bg-amber-500 px-4 py-3 text-sm font-bold text-[#14111A] active:scale-[0.98]"
+            onClick={() => setState((s) => endTycoonTurn(s))}
+            className="w-full rounded-2xl bg-amber-500 px-4 py-2.5 text-sm font-bold text-[#14111A]"
           >
-            {state.lastDice && state.lastDice[0] === state.lastDice[1] && !state.inJail[state.currentPlayer] && state.doublesStreak > 0
+            {state.lastDice &&
+            state.lastDice[0] === state.lastDice[1] &&
+            !curP.inJail &&
+            state.doublesStreak > 0
               ? 'Doubles! Roll Again'
               : 'End Turn'}
           </button>
         )}
 
-        {/* Build Houses/Hotels Toggle */}
-        {state.phase !== 'finished' && buildableTiles.length > 0 && (
-          <button
-            type="button"
-            onClick={() => setShowBuildDrawer((v) => !v)}
-            className="flex items-center justify-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-200"
-          >
-            <Building2 className="h-3.5 w-3.5" />
-            Build Houses / Hotels ({buildableTiles.length})
-          </button>
-        )}
-
-        {showBuildDrawer && buildableTiles.length > 0 && (
-          <div className="space-y-1.5 rounded-2xl border border-[#332E42] bg-[#1C1924] p-2.5">
-            {buildableTiles.map((t) => {
-              const houses = state.properties[t.index]?.houses ?? 0;
-              return (
-                <button
-                  key={t.index}
-                  type="button"
-                  onClick={() => handleBuild(t.index)}
-                  className="flex w-full items-center justify-between rounded-xl bg-[#262232] px-2.5 py-2 text-xs hover:bg-[#322C42]"
-                >
-                  <span className="flex items-center gap-1.5 font-medium text-[#FAF6F0]">
-                    <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: t.colorHex }} />
-                    {t.shortName}
-                    <span className="text-[10px] text-[#A69EB5]">
-                      ({houses === 4 ? '→ Hotel' : `${houses}H`})
-                    </span>
-                  </span>
-                  <span className="inline-flex items-center gap-1 font-semibold text-emerald-300">
-                    <Home className="h-3 w-3" /> ${t.houseCost}
-                  </span>
-                </button>
-              );
-            })}
+        {/* Quick Management & Trade Buttons */}
+        {state.phase !== 'finished' && !isBotActor && (
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => setManageOpen(true)}
+              className="flex items-center justify-center gap-1 rounded-xl border border-[#332E42] bg-[#262232] py-2 text-xs font-semibold text-emerald-300"
+            >
+              <Building2 className="h-3.5 w-3.5" />
+              Manage ({ownedTiles.length})
+            </button>
+            <button
+              type="button"
+              disabled={otherPlayers.length === 0}
+              onClick={() => {
+                setTradeTarget(otherPlayers[0]?.index ?? 0);
+                setOfferTiles([]);
+                setRequestTiles([]);
+                setOfferCash('0');
+                setRequestCash('0');
+                setTradeOpen(true);
+              }}
+              className="flex items-center justify-center gap-1 rounded-xl border border-[#332E42] bg-[#262232] py-2 text-xs font-semibold text-sky-300 disabled:opacity-35"
+            >
+              <ArrowLeftRight className="h-3.5 w-3.5" />
+              Trade
+            </button>
           </div>
         )}
 
-        {/* Log Feed */}
-        <div className="max-h-36 flex-1 overflow-y-auto rounded-2xl border border-[#332E42] bg-[#1C1924] p-2.5">
-          <ul className="space-y-1 text-[11px] text-[#D7CFE3]">
+        {/* Log */}
+        <div className="max-h-28 flex-1 overflow-y-auto rounded-2xl border border-[#332E42] bg-[#1C1924] p-2">
+          <ul className="space-y-0.5 text-[10.5px] text-[#D7CFE3]">
             {state.log.map((line, i) => (
               <li key={i} className={i === 0 ? 'font-semibold text-[#FAF6F0]' : 'opacity-75'}>
                 {line}
@@ -634,26 +828,281 @@ export function TycoonBoard3D({
           </ul>
         </div>
 
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-2 gap-1.5">
           <button
             type="button"
             disabled={state.phase === 'finished'}
-            onClick={handleFinishNetWorth}
-            className="flex items-center justify-center gap-1 rounded-xl border border-[#332E42] bg-[#262232] px-2 py-2 text-[11px] font-semibold text-[#E8E0F2] disabled:opacity-40"
+            onClick={() => {
+              if (window.confirm('End match and crown winner by Net Worth?')) {
+                setState((s) => finishByNetWorth(s));
+              }
+            }}
+            className="flex items-center justify-center gap-1 rounded-xl border border-[#332E42] bg-[#262232] py-2 text-[11px] font-semibold text-[#E8E0F2] disabled:opacity-40"
           >
-            <Flag className="h-3.5 w-3.5" />
-            Count NW
+            <Flag className="h-3 w-3" /> Count NW
           </button>
           <button
             type="button"
-            onClick={handleRestart}
-            className="flex items-center justify-center gap-1 rounded-xl border border-[#332E42] bg-[#262232] px-2 py-2 text-[11px] font-semibold text-amber-300"
+            onClick={() => {
+              const fresh = createTycoonState(Date.now(), playerNames, options);
+              finishedReportedRef.current = false;
+              setState(fresh);
+              sceneApiRef.current?.resetVisuals(fresh);
+            }}
+            className="flex items-center justify-center gap-1 rounded-xl border border-[#332E42] bg-[#262232] py-2 text-[11px] font-semibold text-amber-300"
           >
-            <RotateCcw className="h-3.5 w-3.5" />
-            Reset
+            <RotateCcw className="h-3 w-3" /> Reset
           </button>
         </div>
       </aside>
+
+      {/* Title Deed Inspector Modal */}
+      {inspectedDef && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+          <div className="w-full max-w-xs rounded-3xl border border-[#332E42] bg-[#1C1924] p-4 shadow-2xl">
+            <div className="mb-2 flex items-start justify-between">
+              <div>
+                {inspectedDef.colorHex && (
+                  <div className="mb-1 h-2.5 w-20 rounded" style={{ backgroundColor: inspectedDef.colorHex }} />
+                )}
+                <h4 className="text-base font-bold text-[#FAF6F0]">{inspectedDef.name}</h4>
+              </div>
+              <button type="button" onClick={() => setInspectedTile(null)} className="rounded p-1 text-[#A69EB5]">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            {inspectedDef.price && (
+              <div className="space-y-1 text-xs text-[#D7CFE3]">
+                <div>Price: <strong>${inspectedDef.price}</strong> · Mortgage: ${inspectedDef.mortgageValue}</div>
+                {state.properties[inspectedDef.index]?.owner !== null && (
+                  <div>
+                    Owner: <strong className="text-amber-300">{state.players[state.properties[inspectedDef.index].owner!].name}</strong>
+                    {state.properties[inspectedDef.index].mortgaged ? ' (MORTGAGED)' : ''}
+                  </div>
+                )}
+                {inspectedDef.rents && (
+                  <div className="mt-2 rounded-xl bg-[#262232] p-2 text-[11px]">
+                    <div>Base rent: ${inspectedDef.rents[0]} (×2 full set)</div>
+                    <div>1H ${inspectedDef.rents[1]} · 2H ${inspectedDef.rents[2]} · 3H ${inspectedDef.rents[3]}</div>
+                    <div>4H ${inspectedDef.rents[4]} · Hotel ${inspectedDef.rents[5]}</div>
+                    <div className="mt-1 text-[#A69EB5]">House cost: ${inspectedDef.houseCost}</div>
+                  </div>
+                )}
+                {inspectedDef.kind === 'railroad' && (
+                  <div className="rounded-xl bg-[#262232] p-2 text-[11px]">
+                    Rent: 1 RR $25 · 2 RR $50 · 3 RR $100 · 4 RR $200
+                  </div>
+                )}
+                {inspectedDef.kind === 'utility' && (
+                  <div className="rounded-xl bg-[#262232] p-2 text-[11px]">
+                    Rent: 1 Utility 4× dice · 2 Utilities 10× dice
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Property Manager Modal (Build / Sell / Mortgage / Unmortgage) */}
+      {manageOpen && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 sm:items-center sm:p-4">
+          <div className="max-h-[85vh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-[#332E42] bg-[#1C1924] p-4 sm:rounded-3xl">
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="text-base font-bold text-[#FAF6F0]">
+                {curP.name}&apos;s Properties (${curP.cash})
+              </h3>
+              <button type="button" onClick={() => setManageOpen(false)} className="rounded p-1 text-[#A69EB5]">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="space-y-2">
+              {ownedTiles.length === 0 ? (
+                <p className="py-4 text-center text-xs text-[#A69EB5]">No properties owned yet.</p>
+              ) : (
+                ownedTiles.map((t) => {
+                  const prop = state.properties[t.index];
+                  return (
+                    <div key={t.index} className="rounded-xl border border-[#332E42] bg-[#262232] p-2.5 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="flex items-center gap-1.5 font-bold text-[#FAF6F0]">
+                          {t.colorHex && <span className="h-3 w-3 rounded" style={{ backgroundColor: t.colorHex }} />}
+                          {t.name}
+                          {prop.mortgaged && <span className="rounded bg-red-500/25 px-1 text-[9px] text-red-300">MORT</span>}
+                        </span>
+                        <span className="text-[11px] text-[#A69EB5]">
+                          {prop.houses === 5 ? 'HOTEL' : `${prop.houses}H`} · Rent ${getTileRent(state, t.index)}
+                        </span>
+                      </div>
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {canBuildHouseOn(state, curP.index, t.index) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              sfx.build();
+                              setState((s) => buildTycoonHouse(s, t.index));
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/25 px-2 py-1 font-semibold text-emerald-200"
+                          >
+                            <Home className="h-3 w-3" /> +{prop.houses === 4 ? 'Hotel' : 'House'} (${t.houseCost})
+                          </button>
+                        )}
+                        {canSellHouseOn(state, curP.index, t.index) && (
+                          <button
+                            type="button"
+                            onClick={() => setState((s) => sellTycoonHouse(s, t.index))}
+                            className="rounded-lg bg-amber-500/20 px-2 py-1 font-semibold text-amber-200"
+                          >
+                            Sell {prop.houses === 5 ? 'Hotel' : 'House'} (+${Math.floor((t.houseCost ?? 0) / 2)})
+                          </button>
+                        )}
+                        {canMortgageTile(state, curP.index, t.index) && (
+                          <button
+                            type="button"
+                            onClick={() => setState((s) => mortgageTycoonProperty(s, t.index))}
+                            className="rounded-lg bg-rose-500/20 px-2 py-1 font-semibold text-rose-200"
+                          >
+                            Mortgage (+${t.mortgageValue})
+                          </button>
+                        )}
+                        {canUnmortgageTile(state, curP.index, t.index) && (
+                          <button
+                            type="button"
+                            onClick={() => setState((s) => unmortgageTycoonProperty(s, t.index))}
+                            className="rounded-lg bg-sky-500/20 px-2 py-1 font-semibold text-sky-200"
+                          >
+                            Unmortgage (-${getUnmortgageCost(t.index)})
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Player-to-Player Trade Modal */}
+      {tradeOpen && activeTradeTarget && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 sm:items-center sm:p-4">
+          <div className="max-h-[88vh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-[#332E42] bg-[#1C1924] p-4 sm:rounded-3xl">
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="text-base font-bold text-[#FAF6F0]">Player Trade</h3>
+              <button type="button" onClick={() => setTradeOpen(false)} className="rounded p-1 text-[#A69EB5]">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="space-y-3 text-xs">
+              <div className="flex items-center gap-2">
+                <span className="text-[#A69EB5]">Trade with:</span>
+                <select
+                  value={activeTradeTarget.index}
+                  onChange={(e) => {
+                    setTradeTarget(Number(e.target.value));
+                    setRequestTiles([]);
+                  }}
+                  className="flex-1 rounded-xl border border-[#332E42] bg-[#262232] px-2.5 py-1.5"
+                >
+                  {otherPlayers.map((p) => (
+                    <option key={p.index} value={p.index}>
+                      {p.name} (${p.cash})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <div className="mb-1 font-bold text-amber-300">You Offer ({curP.name})</div>
+                  <input
+                    type="number"
+                    min="0"
+                    value={offerCash}
+                    onChange={(e) => setOfferCash(e.target.value)}
+                    placeholder="$ Cash"
+                    className="mb-1.5 w-full rounded-lg border border-[#332E42] bg-[#262232] px-2 py-1"
+                  />
+                  <div className="max-h-36 space-y-1 overflow-y-auto">
+                    {ownedTiles.map((t) => {
+                      const picked = offerTiles.includes(t.index);
+                      return (
+                        <button
+                          key={t.index}
+                          type="button"
+                          onClick={() =>
+                            setOfferTiles((arr) =>
+                              picked ? arr.filter((i) => i !== t.index) : [...arr, t.index],
+                            )
+                          }
+                          className={`block w-full rounded-lg border px-2 py-1 text-left ${
+                            picked ? 'border-amber-400 bg-amber-500/20' : 'border-[#332E42] bg-[#262232]'
+                          }`}
+                        >
+                          {t.shortName}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div>
+                  <div className="mb-1 font-bold text-sky-300">You Want ({activeTradeTarget.name})</div>
+                  <input
+                    type="number"
+                    min="0"
+                    value={requestCash}
+                    onChange={(e) => setRequestCash(e.target.value)}
+                    placeholder="$ Cash"
+                    className="mb-1.5 w-full rounded-lg border border-[#332E42] bg-[#262232] px-2 py-1"
+                  />
+                  <div className="max-h-36 space-y-1 overflow-y-auto">
+                    {TYCOON_TILES.filter((t) => state.properties[t.index]?.owner === activeTradeTarget.index).map((t) => {
+                      const picked = requestTiles.includes(t.index);
+                      return (
+                        <button
+                          key={t.index}
+                          type="button"
+                          onClick={() =>
+                            setRequestTiles((arr) =>
+                              picked ? arr.filter((i) => i !== t.index) : [...arr, t.index],
+                            )
+                          }
+                          className={`block w-full rounded-lg border px-2 py-1 text-left ${
+                            picked ? 'border-sky-400 bg-sky-500/20' : 'border-[#332E42] bg-[#262232]'
+                          }`}
+                        >
+                          {t.shortName}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = executeTycoonTrade(stateRef.current, {
+                    fromPlayer: curP.index,
+                    toPlayer: activeTradeTarget.index,
+                    offerTiles,
+                    requestTiles,
+                    offerCash: Math.max(0, Math.round(Number(offerCash) || 0)),
+                    requestCash: Math.max(0, Math.round(Number(requestCash) || 0)),
+                  });
+                  if (next !== stateRef.current) {
+                    sfx.cash();
+                    setState(next);
+                    setTradeOpen(false);
+                  }
+                }}
+                className="w-full rounded-xl bg-amber-500 py-2 font-bold text-[#14111A]"
+              >
+                Complete Trade (Both Agree)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

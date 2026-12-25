@@ -25,10 +25,10 @@ export const CHUTES: Record<number, number> = {
   98: 78,
 };
 
-export type ChutesPlayer = 0 | 1;
+export type ChutesPlayer = number;
 
 export interface ChutesLastMove {
-  player: ChutesPlayer;
+  player: number;
   roll: number;
   from: number;
   landed: number;
@@ -38,9 +38,10 @@ export interface ChutesLastMove {
 }
 
 export interface ChutesState {
-  positions: [number, number]; // 0 = off-board start, 1..100 on board
-  currentPlayer: ChutesPlayer;
-  winner: ChutesPlayer | null;
+  playerCount: number;
+  positions: number[]; // 0 = off-board start, 1..100 on board
+  currentPlayer: number;
+  winner: number | null;
   lastRoll: number | null;
   lastMove: ChutesLastMove | null;
   turns: number;
@@ -61,9 +62,11 @@ export function squareToGridCoords(sq: number): { row: number; col: number } {
   return { row, col };
 }
 
-export function createChutesState(now = Date.now()): ChutesState {
+export function createChutesState(now = Date.now(), playerCount = 2): ChutesState {
+  const count = Math.max(2, Math.min(4, Math.round(playerCount)));
   return {
-    positions: [0, 0],
+    playerCount: count,
+    positions: Array.from({ length: count }, () => 0),
     currentPlayer: 0,
     winner: null,
     lastRoll: null,
@@ -77,12 +80,16 @@ export function createChutesState(now = Date.now()): ChutesState {
 export function applyChutesRoll(
   state: ChutesState,
   roll: number,
-  playerNames: [string, string] = ['Player 1', 'Player 2'],
+  playerNames?: string[],
 ): ChutesState {
   if (state.winner !== null) return state;
+  const names =
+    playerNames && playerNames.length >= state.playerCount
+      ? playerNames
+      : Array.from({ length: state.playerCount }, (_, i) => `Player ${i + 1}`);
   const safeRoll = Math.max(1, Math.min(6, Math.round(roll)));
   const player = state.currentPlayer;
-  const from = state.positions[player];
+  const from = state.positions[player] ?? 0;
   const landed = Math.min(CHUTES_FINAL_SQUARE, from + safeRoll);
 
   let to = landed;
@@ -95,14 +102,14 @@ export function applyChutesRoll(
     jumpType = 'chute';
   }
 
-  const positions: [number, number] = [...state.positions] as [number, number];
+  const positions = [...state.positions];
   positions[player] = to;
 
   const won = to >= CHUTES_FINAL_SQUARE;
   const extraTurn = !won && safeRoll === 6;
-  const nextPlayer: ChutesPlayer = won ? player : extraTurn ? player : player === 0 ? 1 : 0;
+  const nextPlayer = won ? player : extraTurn ? player : (player + 1) % state.playerCount;
 
-  let msg = `${playerNames[player]} rolled ${safeRoll}: ${from === 0 ? 'Start' : from} → ${landed}`;
+  let msg = `${names[player]} rolled ${safeRoll}: ${from === 0 ? 'Start' : from} → ${landed}`;
   if (jumpType === 'ladder') {
     msg += ` · Climbed ladder to ${to}!`;
   } else if (jumpType === 'chute') {
