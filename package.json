@@ -14,22 +14,30 @@
     "build:client": "vite build --config client/vite.config.ts",
     "build:standalone": "vite build --config client/vite.config.standalone.ts && node scripts/finalize-standalone.mjs",
     "build": "npm run typecheck && npm run build:server && npm run build:client && npm run build:standalone",
+    "android:icons": "node scripts/generate-android-icons.mjs",
+    "android:sync": "npm run build:client && npx cap sync android",
+    "android:apk": "node scripts/build-android-apk.mjs",
     "start": "node dist-server/server/src/index.js"
   },
   "dependencies": {
+    "@capacitor/core": "^9.2.1",
     "cors": "^2.8.5",
     "express": "^5.1.0",
     "lucide-react": "^0.511.0",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "three": "^0.188.0"
   },
   "devDependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/cli": "^9.2.1",
     "@tailwindcss/vite": "^4.1.4",
     "@types/cors": "^2.8.17",
     "@types/express": "^5.0.1",
     "@types/node": "^24.0.0",
     "@types/react": "^19.1.2",
     "@types/react-dom": "^19.1.2",
+    "@types/three": "^0.188.0",
     "@vitejs/plugin-react": "^4.4.1",
     "concurrently": "^9.1.2",
     "tailwindcss": "^4.1.4",

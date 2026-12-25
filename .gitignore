@@ -2,5 +2,10 @@ node_modules/
 dist-web/
 dist-server/
 dist-standalone/
+dist-android/
 data/*.db*
+android/local.properties
+android/.gradle/
+android/build/
+android/app/build/
 .DS_Store

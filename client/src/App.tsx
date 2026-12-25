@@ -2,11 +2,13 @@ import {
   BarChart3,
   BookOpen,
   Dices,
+  Gamepad2,
   NotebookPen,
   Plus,
   Settings,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { getTodayDateString } from '@shared/picker';
 import type { AppState, Game, PlayerSettings, PlayLog } from '@shared/types';
 import {
   importBackupJson,
@@ -30,15 +32,18 @@ import {
   IosInstallBanner,
   isIosSafariNonStandalone,
 } from './components/IosInstallBanner';
+import type { ArcadeGameResult } from './games3d/Connect4Board3D';
 import { LogView } from './components/LogView';
 import { PickView } from './components/PickView';
+import { PlayArcadeView, type ArcadeGameId } from './components/PlayArcadeView';
 import { SettingsModal } from './components/SettingsModal';
 import { ShelfView } from './components/ShelfView';
 import { StatsView } from './components/StatsView';
 
-type Tab = 'pick' | 'log' | 'stats' | 'shelf';
+type Tab = 'play' | 'pick' | 'log' | 'stats' | 'shelf';
 
 const NAV_ITEMS: Array<{ id: Tab; label: string; icon: typeof Dices }> = [
+  { id: 'play', label: 'Play 3D', icon: Gamepad2 },
   { id: 'pick', label: 'Pick', icon: Dices },
   { id: 'log', label: 'Log', icon: NotebookPen },
   { id: 'stats', label: 'Stats', icon: BarChart3 },
@@ -47,7 +52,8 @@ const NAV_ITEMS: Array<{ id: Tab; label: string; icon: typeof Dices }> = [
 
 export function App() {
   const [session, setSession] = useState<StoreSession | null>(null);
-  const [tab, setTab] = useState<Tab>('pick');
+  const [tab, setTab] = useState<Tab>('play');
+  const [activeArcadeGame, setActiveArcadeGame] = useState<ArcadeGameId | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [preselectLogGameId, setPreselectLogGameId] = useState<string | null>(null);
   const [showInstallBanner, setShowInstallBanner] = useState(false);
@@ -90,6 +96,44 @@ export function App() {
     if (!session) return;
     const next = await savePlay(session, input);
     updateState(next);
+  }
+
+  async function handleSaveArcadeResult(result: ArcadeGameResult) {
+    if (!session) return;
+    let currentState = session.state;
+    let target = currentState.games.find(
+      (g) => g.title.toLowerCase() === result.gameTitle.toLowerCase(),
+    );
+    if (!target) {
+      currentState = await saveGame(session, {
+        title: result.gameTitle,
+        minPlaytime: Math.max(5, result.durationMinutes - 5),
+        maxPlaytime: Math.max(10, result.durationMinutes + 10),
+        setupTime: 0,
+        weight: 'Light',
+        mode: 'competitive',
+        moodTags: ['3d-tablet', 'classic'],
+        bggUrl: '',
+        notes: 'Played inside the Game Night 3D Tabletop Arcade.',
+      });
+      target = currentState.games.find(
+        (g) => g.title.toLowerCase() === result.gameTitle.toLowerCase(),
+      );
+    }
+    if (!target) return;
+
+    const updatedSession: StoreSession = { ...session, state: currentState };
+    const finalState = await savePlay(updatedSession, {
+      gameId: target.id,
+      date: getTodayDateString(),
+      outcome: result.outcome,
+      scorePlayer1: result.scorePlayer1,
+      scorePlayer2: result.scorePlayer2,
+      coopScore: null,
+      durationMinutes: result.durationMinutes,
+      note: result.note,
+    });
+    updateState(finalState);
   }
 
   async function handleDeletePlay(id: string) {
@@ -136,12 +180,17 @@ export function App() {
   }
 
   const { state, mode, apiBase } = session;
+  const inActive3DGame = tab === 'play' && activeArcadeGame !== null;
 
   return (
-    <div className="mx-auto flex min-h-screen max-w-lg flex-col bg-[#121016] text-[#FAF6F0]">
+    <div
+      className={`mx-auto flex min-h-screen flex-col bg-[#121016] text-[#FAF6F0] ${
+        inActive3DGame ? 'w-full max-w-none' : 'max-w-lg md:max-w-5xl'
+      }`}
+    >
       {/* Sticky Safe-Area Top Header */}
-      <header className="safe-top sticky top-0 z-30 border-b border-[#2B2638]/80 bg-[#121016]/90 backdrop-blur-md">
-        <div className="flex items-center justify-between px-4 py-3">
+      <header className="safe-top sticky top-0 z-30 border-b border-[#2B2638]/80 bg-[#121016]/95 backdrop-blur-md">
+        <div className="flex items-center justify-between gap-2 px-4 py-2.5">
           <div className="flex items-center gap-2.5">
             <img
               src="./icons/icon-192.png"
@@ -162,6 +211,31 @@ export function App() {
               </div>
             </div>
           </div>
+
+          {/* Tablet / Desktop Header Tabs */}
+          <nav
+            aria-label="Tablet navigation"
+            className="hidden items-center gap-1 rounded-2xl border border-[#2B2638] bg-[#1C1924] p-1 md:flex"
+          >
+            {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
+              const active = tab === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setTab(id)}
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                    active
+                      ? 'bg-amber-500 text-[#14111A]'
+                      : 'text-[#C8C0D6] hover:bg-white/5 hover:text-white'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  {label}
+                </button>
+              );
+            })}
+          </nav>
 
           <div className="flex items-center gap-2">
             <button
@@ -187,10 +261,20 @@ export function App() {
         </div>
       </header>
 
-      <IosInstallBanner visible={showInstallBanner} onDismiss={handleDismissBanner} />
+      {!inActive3DGame && (
+        <IosInstallBanner visible={showInstallBanner} onDismiss={handleDismissBanner} />
+      )}
 
       {/* Main Content */}
       <main className="flex-1">
+        {tab === 'play' && (
+          <PlayArcadeView
+            settings={state.settings}
+            activeGameId={activeArcadeGame}
+            onSelectGame={setActiveArcadeGame}
+            onSaveResult={handleSaveArcadeResult}
+          />
+        )}
         {tab === 'pick' && (
           <PickView
             games={state.games}
@@ -228,30 +312,32 @@ export function App() {
         )}
       </main>
 
-      {/* Native-Style Fixed Bottom Tab Bar */}
-      <nav
-        aria-label="Primary navigation"
-        className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-[#2B2638] bg-[#16131C]/95 backdrop-blur-md"
-      >
-        <div className="mx-auto grid max-w-lg grid-cols-4 px-2 pt-1.5">
-          {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
-            const active = tab === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setTab(id)}
-                className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 transition ${
-                  active ? 'text-amber-400' : 'text-[#8E869E] hover:text-[#D7CFE3]'
-                }`}
-              >
-                <Icon className="h-5 w-5" />
-                <span className="text-[11px] font-semibold">{label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
+      {/* Mobile Bottom Tab Bar (hidden on tablet md+ and during active 3D play) */}
+      {!inActive3DGame && (
+        <nav
+          aria-label="Primary navigation"
+          className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-[#2B2638] bg-[#16131C]/95 backdrop-blur-md md:hidden"
+        >
+          <div className="mx-auto grid max-w-lg grid-cols-5 px-1 pt-1.5">
+            {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
+              const active = tab === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setTab(id)}
+                  className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 transition ${
+                    active ? 'text-amber-400' : 'text-[#8E869E] hover:text-[#D7CFE3]'
+                  }`}
+                >
+                  <Icon className="h-5 w-5" />
+                  <span className="text-[10px] font-semibold">{label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      )}
 
       <SettingsModal
         open={settingsOpen}

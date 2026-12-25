@@ -3,8 +3,15 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import './index.css';
 
+function isNativeCapacitor(): boolean {
+  return Boolean(
+    (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.(),
+  );
+}
+
 if (
   import.meta.env.VITE_STANDALONE !== 'true' &&
+  !isNativeCapacitor() &&
   'serviceWorker' in navigator &&
   window.location.protocol.startsWith('http')
 ) {

@@ -65,12 +65,20 @@ function persistLocal(state: AppState): AppState {
   return next;
 }
 
+export function isNativeCapacitor(): boolean {
+  if (typeof window === 'undefined') return false;
+  return Boolean(
+    (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.(),
+  );
+}
+
 function getApiBaseCandidates(): string[] {
   const list: string[] = [];
   const custom = getSavedLanUrl();
   if (custom) list.push(custom);
   if (
     typeof window !== 'undefined' &&
+    !isNativeCapacitor() &&
     window.location.protocol.startsWith('http') &&
     !window.location.hostname.endsWith('github.io')
   ) {

@@ -1,0 +1,455 @@
+import { Dices, RotateCcw } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
+import {
+  applyChutesRoll,
+  CHUTES,
+  CHUTES_BOARD_SIZE,
+  createChutesState,
+  LADDERS,
+  squareToGridCoords,
+  type ChutesState,
+} from '@shared/games/chutesLadders';
+import type { ArcadeGameResult } from './Connect4Board3D';
+import {
+  attachOrbitController,
+  create3DDieMesh,
+  createNumberTileTexture,
+  createTabletopScene,
+  getDieEulerForValue,
+  type CameraPreset,
+  type OrbitController,
+} from './sceneUtils';
+import { sfx } from './soundFx';
+
+interface ChutesBoard3DProps {
+  playerNames: [string, string];
+  cameraPreset: CameraPreset;
+  onFinish: (result: ArcadeGameResult) => void;
+  resetToken: number;
+}
+
+const TILE_SIZE = 0.92;
+const BOARD_SPAN = CHUTES_BOARD_SIZE * TILE_SIZE;
+
+function squareToWorld(sq: number, playerIndex: 0 | 1): THREE.Vector3 {
+  if (sq <= 0) {
+    return new THREE.Vector3(-BOARD_SPAN / 2 - 0.85, 0.25, BOARD_SPAN / 2 - 0.5 + playerIndex * 0.7);
+  }
+  const { row, col } = squareToGridCoords(sq);
+  const x = (col - (CHUTES_BOARD_SIZE - 1) / 2) * TILE_SIZE + (playerIndex === 0 ? -0.17 : 0.17);
+  const z = ((CHUTES_BOARD_SIZE - 1) / 2 - row) * TILE_SIZE;
+  return new THREE.Vector3(x, 0.16, z);
+}
+
+function squareCenterWorld(sq: number, y = 0.18): THREE.Vector3 {
+  const { row, col } = squareToGridCoords(sq);
+  return new THREE.Vector3(
+    (col - (CHUTES_BOARD_SIZE - 1) / 2) * TILE_SIZE,
+    y,
+    ((CHUTES_BOARD_SIZE - 1) / 2 - row) * TILE_SIZE,
+  );
+}
+
+function buildPawn(colorHex: string): THREE.Group {
+  const g = new THREE.Group();
+  const mat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.28, metalness: 0.25 });
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.22, 0.18, 20), mat);
+  base.position.y = 0.09;
+  base.castShadow = true;
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 0.42, 20), mat);
+  body.position.y = 0.35;
+  body.castShadow = true;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.145, 20, 16), mat);
+  head.position.y = 0.65;
+  head.castShadow = true;
+  g.add(base, body, head);
+  return g;
+}
+
+export function ChutesBoard3D({
+  playerNames,
+  cameraPreset,
+  onFinish,
+  resetToken,
+}: ChutesBoard3DProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [state, setState] = useState<ChutesState>(() => createChutesState());
+  const [animating, setAnimating] = useState(false);
+  const stateRef = useRef(state);
+  const orbitRef = useRef<OrbitController | null>(null);
+  const finishedReportedRef = useRef(false);
+  const sceneApiRef = useRef<{
+    animateRoll: (next: ChutesState, prevPos: number) => void;
+    resetVisuals: (next: ChutesState) => void;
+  } | null>(null);
+
+  stateRef.current = state;
+
+  useEffect(() => {
+    const fresh = createChutesState();
+    finishedReportedRef.current = false;
+    setState(fresh);
+    setAnimating(false);
+    sceneApiRef.current?.resetVisuals(fresh);
+  }, [resetToken]);
+
+  useEffect(() => {
+    if (!orbitRef.current) return;
+    if (cameraPreset === 'top') {
+      orbitRef.current.setPreset({ theta: 0, phi: 0.18, radius: 13.8, target: new THREE.Vector3(0, 0, 0) });
+    } else if (cameraPreset === 'p1') {
+      orbitRef.current.setPreset({ theta: 0, phi: 0.92, radius: 12.2, target: new THREE.Vector3(0, 0, 0) });
+    } else if (cameraPreset === 'p2') {
+      orbitRef.current.setPreset({ theta: Math.PI, phi: 0.92, radius: 12.2, target: new THREE.Vector3(0, 0, 0) });
+    } else {
+      orbitRef.current.setPreset({ theta: 0.42, phi: 0.78, radius: 13.2, target: new THREE.Vector3(0, 0, 0) });
+    }
+  }, [cameraPreset]);
+
+  function handleRoll() {
+    const cur = stateRef.current;
+    if (cur.winner !== null || animating) return;
+    const roll = 1 + Math.floor(Math.random() * 6);
+    const prevPos = cur.positions[cur.currentPlayer];
+    const next = applyChutesRoll(cur, roll, playerNames);
+    setAnimating(true);
+    sfx.dice();
+    setState(next);
+    sceneApiRef.current?.animateRoll(next, prevPos);
+
+    const stepCount = Math.max(1, (next.lastMove?.landed ?? 0) - prevPos);
+    const jumpDelay = next.lastMove?.jumpType ? 620 : 0;
+    const totalDelay = 480 + stepCount * 170 + jumpDelay;
+
+    window.setTimeout(() => {
+      setAnimating(false);
+      if (next.winner !== null && !finishedReportedRef.current) {
+        finishedReportedRef.current = true;
+        sfx.victory();
+        const mins = Math.max(1, Math.round((Date.now() - next.startedAt) / 60000));
+        onFinish({
+          gameTitle: 'Chutes & Ladders (3D)',
+          outcome: next.winner === 0 ? 'player1' : 'player2',
+          scorePlayer1: next.positions[0],
+          scorePlayer2: next.positions[1],
+          durationMinutes: mins,
+          note: `Reached 100 in ${next.turns} rolls!`,
+        });
+      }
+    }, totalDelay);
+  }
+
+  function handleRestart() {
+    const fresh = createChutesState();
+    finishedReportedRef.current = false;
+    setState(fresh);
+    setAnimating(false);
+    sceneApiRef.current?.resetVisuals(fresh);
+  }
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const ctx = createTabletopScene(container);
+    const { scene, camera, renderer } = ctx;
+
+    // Wooden board frame
+    const boardBase = new THREE.Mesh(
+      new THREE.BoxGeometry(BOARD_SPAN + 0.6, 0.28, BOARD_SPAN + 0.6),
+      new THREE.MeshStandardMaterial({ color: '#452c1e', roughness: 0.62 }),
+    );
+    boardBase.position.y = -0.02;
+    boardBase.castShadow = true;
+    boardBase.receiveShadow = true;
+    scene.add(boardBase);
+
+    // 100 serpentine numbered tiles
+    const tileGeo = new THREE.BoxGeometry(TILE_SIZE - 0.04, 0.06, TILE_SIZE - 0.04);
+    for (let sq = 1; sq <= 100; sq++) {
+      const { row, col } = squareToGridCoords(sq);
+      const isAlt = (row + col) % 2 === 0;
+      const badge =
+        sq === 100
+          ? 'finish'
+          : LADDERS[sq] !== undefined
+            ? 'ladder'
+            : CHUTES[sq] !== undefined
+              ? 'chute'
+              : undefined;
+      const bg =
+        badge === 'ladder'
+          ? '#dcfce7'
+          : badge === 'chute'
+            ? '#fee2e2'
+            : isAlt
+              ? '#f7efe1'
+              : '#e6d5b8';
+      const tex = createNumberTileTexture(sq, bg, '#272019', badge);
+      const tile = new THREE.Mesh(
+        tileGeo,
+        new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55 }),
+      );
+      tile.position.copy(squareCenterWorld(sq, 0.13));
+      tile.receiveShadow = true;
+      scene.add(tile);
+    }
+
+    // 3D Wooden Ladders
+    const railMat = new THREE.MeshStandardMaterial({ color: '#d97706', roughness: 0.48 });
+    const rungMat = new THREE.MeshStandardMaterial({ color: '#f59e0b', roughness: 0.42 });
+    for (const [startStr, endSq] of Object.entries(LADDERS)) {
+      const startSq = Number(startStr);
+      const a = squareCenterWorld(startSq, 0.28);
+      const b = squareCenterWorld(endSq, 0.34);
+      const dir = new THREE.Vector3().subVectors(b, a);
+      const len = dir.length();
+      const perp = new THREE.Vector3(-dir.z, 0, dir.x).normalize().multiplyScalar(0.16);
+
+      for (const side of [-1, 1]) {
+        const ra = a.clone().addScaledVector(perp, side);
+        const rb = b.clone().addScaledVector(perp, side);
+        const curve = new THREE.LineCurve3(ra, rb);
+        const rail = new THREE.Mesh(new THREE.TubeGeometry(curve, 1, 0.04, 8, false), railMat);
+        rail.castShadow = true;
+        scene.add(rail);
+      }
+
+      const rungs = Math.max(3, Math.floor(len / 0.55));
+      for (let i = 1; i < rungs; i++) {
+        const t = i / rungs;
+        const center = a.clone().lerp(b, t);
+        const p1 = center.clone().addScaledVector(perp, -1);
+        const p2 = center.clone().addScaledVector(perp, 1);
+        const rung = new THREE.Mesh(
+          new THREE.TubeGeometry(new THREE.LineCurve3(p1, p2), 1, 0.03, 6, false),
+          rungMat,
+        );
+        rung.castShadow = true;
+        scene.add(rung);
+      }
+    }
+
+    // 3D Curved Chutes (glossy coral/rose tubes)
+    const chuteMat = new THREE.MeshStandardMaterial({
+      color: '#e11d48',
+      roughness: 0.25,
+      metalness: 0.15,
+      transparent: true,
+      opacity: 0.88,
+    });
+    for (const [topStr, botSq] of Object.entries(CHUTES)) {
+      const topSq = Number(topStr);
+      const start = squareCenterWorld(topSq, 0.36);
+      const end = squareCenterWorld(botSq, 0.22);
+      const mid1 = start.clone().lerp(end, 0.33);
+      mid1.y += 0.32;
+      mid1.x += Math.sin(topSq) * 0.45;
+      const mid2 = start.clone().lerp(end, 0.66);
+      mid2.y += 0.18;
+      mid2.x -= Math.sin(topSq) * 0.35;
+      const curve = new THREE.CatmullRomCurve3([start, mid1, mid2, end]);
+      const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 20, 0.11, 10, false), chuteMat);
+      tube.castShadow = true;
+      scene.add(tube);
+    }
+
+    // Player Pawns
+    const pawns = [buildPawn('#f59e0b'), buildPawn('#fb7185')];
+    pawns[0].position.copy(squareToWorld(0, 0));
+    pawns[1].position.copy(squareToWorld(0, 1));
+    scene.add(pawns[0], pawns[1]);
+
+    // 3D Tumbling Die on the side of the board
+    const die = create3DDieMesh(0.88);
+    const dieRestPos = new THREE.Vector3(BOARD_SPAN / 2 + 1.25, 0.32, 0.6);
+    die.position.copy(dieRestPos);
+    scene.add(die);
+
+    // Animation queue
+    let diceAnim: { elapsed: number; dur: number; targetEuler: THREE.Euler } | null = null;
+    interface PathSeg {
+      from: THREE.Vector3;
+      to: THREE.Vector3;
+      dur: number;
+      arc: number;
+      sound?: 'hop' | 'ladder' | 'chute';
+    }
+    let pawnAnim: { player: 0 | 1; segments: PathSeg[]; elapsed: number } | null = null;
+
+    const resetVisuals = (next: ChutesState) => {
+      pawnAnim = null;
+      diceAnim = null;
+      pawns[0].position.copy(squareToWorld(next.positions[0], 0));
+      pawns[1].position.copy(squareToWorld(next.positions[1], 1));
+      die.position.copy(dieRestPos);
+    };
+
+    const animateRoll = (next: ChutesState, prevPos: number) => {
+      const m = next.lastMove;
+      if (!m) return;
+      diceAnim = {
+        elapsed: 0,
+        dur: 0.45,
+        targetEuler: getDieEulerForValue(m.roll),
+      };
+
+      const segments: PathSeg[] = [];
+      for (let sq = prevPos + 1; sq <= m.landed; sq++) {
+        segments.push({
+          from: squareToWorld(sq - 1, m.player),
+          to: squareToWorld(sq, m.player),
+          dur: 0.16,
+          arc: 0.45,
+          sound: 'hop',
+        });
+      }
+      if (m.jumpType && m.to !== m.landed) {
+        segments.push({
+          from: squareToWorld(m.landed, m.player),
+          to: squareToWorld(m.to, m.player),
+          dur: 0.56,
+          arc: m.jumpType === 'ladder' ? 0.55 : 0.75,
+          sound: m.jumpType,
+        });
+      }
+      pawnAnim = { player: m.player, segments, elapsed: -0.46 };
+    };
+
+    sceneApiRef.current = { animateRoll, resetVisuals };
+
+    const orbit = attachOrbitController(
+      renderer.domElement,
+      camera,
+      { theta: 0.42, phi: 0.78, radius: 13.2, target: new THREE.Vector3(0, 0, 0) },
+      { minRadius: 7, maxRadius: 21 },
+    );
+    orbitRef.current = orbit;
+
+    let rafId = 0;
+    const clock = new THREE.Clock();
+    const animate = () => {
+      rafId = requestAnimationFrame(animate);
+      const dt = Math.min(0.05, clock.getDelta());
+      orbit.update();
+
+      if (diceAnim) {
+        diceAnim.elapsed += dt;
+        const p = Math.min(1, diceAnim.elapsed / diceAnim.dur);
+        if (p < 1) {
+          die.rotation.x += dt * 16;
+          die.rotation.y += dt * 13;
+          die.position.y = dieRestPos.y + Math.sin(p * Math.PI) * 1.6;
+        } else {
+          die.rotation.copy(diceAnim.targetEuler);
+          die.position.y = dieRestPos.y;
+          diceAnim = null;
+        }
+      }
+
+      if (pawnAnim) {
+        pawnAnim.elapsed += dt;
+        if (pawnAnim.elapsed >= 0) {
+          const seg = pawnAnim.segments[0];
+          if (!seg) {
+            pawnAnim = null;
+          } else {
+            if (pawnAnim.elapsed - dt <= 0 && seg.sound) {
+              if (seg.sound === 'hop') sfx.hop();
+              else if (seg.sound === 'ladder') sfx.ladder();
+              else if (seg.sound === 'chute') sfx.chute();
+            }
+            const t = Math.min(1, pawnAnim.elapsed / seg.dur);
+            pawns[pawnAnim.player].position.lerpVectors(seg.from, seg.to, t);
+            pawns[pawnAnim.player].position.y += Math.sin(t * Math.PI) * seg.arc;
+            if (t >= 1) {
+              pawnAnim.segments.shift();
+              pawnAnim.elapsed = 0;
+            }
+          }
+        }
+      }
+
+      renderer.render(scene, camera);
+    };
+    animate();
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      orbit.dispose();
+      orbitRef.current = null;
+      sceneApiRef.current = null;
+      ctx.dispose();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  return (
+    <div className="flex h-full w-full flex-col lg:flex-row">
+      <div className="relative min-h-[380px] flex-1 overflow-hidden">
+        <div ref={containerRef} className="h-full w-full" />
+      </div>
+
+      <aside className="flex shrink-0 flex-col gap-3 border-t border-[#2B2638] bg-[#16131C]/95 p-4 lg:w-72 lg:border-l lg:border-t-0">
+        <div className="grid grid-cols-2 gap-2">
+          {[0, 1].map((idx) => (
+            <div
+              key={idx}
+              className={`rounded-2xl border p-2.5 ${
+                state.currentPlayer === idx && state.winner === null
+                  ? idx === 0
+                    ? 'border-amber-400 bg-amber-500/15'
+                    : 'border-rose-400 bg-rose-500/15'
+                  : 'border-[#332E42] bg-[#1C1924]'
+              }`}
+            >
+              <div className={`text-[11px] font-semibold ${idx === 0 ? 'text-amber-300' : 'text-rose-300'}`}>
+                {playerNames[idx]}
+              </div>
+              <div className="text-2xl font-bold text-[#FAF6F0]">
+                {state.positions[idx] === 0 ? 'Start' : state.positions[idx]}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <button
+          type="button"
+          disabled={animating || state.winner !== null}
+          onClick={handleRoll}
+          className="flex w-full items-center justify-center gap-2 rounded-2xl bg-amber-500 px-4 py-3.5 text-base font-bold text-[#14111A] shadow-md transition active:scale-[0.98] disabled:opacity-40"
+        >
+          <Dices className="h-5 w-5" />
+          {state.winner !== null
+            ? `${playerNames[state.winner]} Won!`
+            : animating
+              ? 'Rolling…'
+              : `Roll Die (${playerNames[state.currentPlayer]})`}
+        </button>
+
+        <div className="flex-1 overflow-y-auto rounded-2xl border border-[#332E42] bg-[#1C1924] p-3">
+          <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#A69EB5]">
+            Roll Log
+          </div>
+          <ul className="space-y-1.5 text-xs text-[#D7CFE3]">
+            {state.log.map((line, i) => (
+              <li key={i} className={i === 0 ? 'font-semibold text-[#FAF6F0]' : 'opacity-75'}>
+                {line}
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleRestart}
+          className="flex items-center justify-center gap-1.5 rounded-xl border border-[#332E42] bg-[#262232] px-3 py-2.5 text-xs font-semibold text-amber-300"
+        >
+          <RotateCcw className="h-3.5 w-3.5" />
+          New Race
+        </button>
+      </aside>
+    </div>
+  );
+}

@@ -22,5 +22,12 @@ export default defineConfig({
   build: {
     outDir: path.resolve('dist-web'),
     emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          three: ['three'],
+        },
+      },
+    },
   },
 });
