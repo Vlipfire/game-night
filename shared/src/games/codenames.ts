@@ -23,6 +23,12 @@ export interface CodenamesState {
   currentTeam: CodenamesTeam; // in duet: red=Side A, blue=Side B
   clue: CodenamesClue | null;
   timerTokens: number; // duet countdown (starts at 9)
+  /** Guesses made this turn: a team must guess at least once before stopping. */
+  guessesThisTurn: number;
+  /** Duet: bystanders found against each side's key. The card stays open for the other side. */
+  neutralMarks: [boolean[], boolean[]];
+  /** Duet: out of tokens. No more clues, and any miss loses. */
+  suddenDeath: boolean;
   winner: CodenamesWinner;
   winReason: string | null;
   log: string[];
@@ -166,6 +172,9 @@ export function createCodenamesState(
     currentTeam: startingTeam,
     clue: null,
     timerTokens: 9,
+    guessesThisTurn: 0,
+    neutralMarks: [Array<boolean>(25).fill(false), Array<boolean>(25).fill(false)],
+    suddenDeath: false,
     winner: null,
     winReason: null,
     log: [
@@ -199,196 +208,196 @@ export function getRemainingAgents(state: CodenamesState): { red: number; blue: 
   return { red: 0, blue: 0, green: 0 };
 }
 
+export const UNLIMITED_CLUE = -1;
+
+/** Why a clue is not allowed, or null when it is fine. */
+export function codenamesClueProblem(state: CodenamesState, rawWord: string): string | null {
+  const word = rawWord.trim().toUpperCase();
+  if (!word) return 'Enter a clue word.';
+  if (/\s/.test(word)) return 'A clue is a single word.';
+  const clash = state.words.find(
+    (w, i) => !state.revealed[i] && (w === word || w.includes(word) || word.includes(w)),
+  );
+  return clash ? `Too close to ${clash}, which is still on the table.` : null;
+}
+
 export function submitCodenamesClue(
   state: CodenamesState,
   rawWord: string,
   count: number,
 ): CodenamesState {
-  if (state.winner !== null) return state;
+  if (state.winner !== null || state.clue || state.suddenDeath) return state;
+  if (codenamesClueProblem(state, rawWord)) return state;
   const word = rawWord.trim().toUpperCase().slice(0, 24);
-  if (!word) return state;
-  const safeCount = Math.max(0, Math.min(9, Math.round(count)));
-  // Official rule: guesses allowed = count + 1 (or unlimited/9 for 0 clue)
-  const guessesLeft = safeCount === 0 ? 9 : safeCount + 1;
-  const label =
-    state.mode === 'duet'
-      ? state.currentTeam === 'red'
-        ? 'Player 1'
-        : 'Player 2'
-      : state.currentTeam === 'red'
-        ? 'Red'
-        : 'Blue';
+  const safeCount = count === UNLIMITED_CLUE ? UNLIMITED_CLUE : Math.max(0, Math.min(9, Math.round(count)));
+  // Classic: number + 1 guesses; 0 or unlimited has no cap. Duet never caps guesses.
+  const guessesLeft = state.mode === 'duet' || safeCount <= 0 ? 25 : safeCount + 1;
+  const shown = safeCount === UNLIMITED_CLUE ? '∞' : String(safeCount);
   return {
     ...state,
     clue: { word, count: safeCount, guessesLeft },
-    log: [`${label} clue: ${word} (${safeCount})`, ...state.log].slice(0, 14),
+    guessesThisTurn: 0,
+    log: [`${sideLabel(state)} clue: ${word} (${shown})`, ...state.log].slice(0, 14),
   };
 }
 
+function sideLabel(state: CodenamesState): string {
+  if (state.mode === 'duet') return state.currentTeam === 'red' ? 'Player 1' : 'Player 2';
+  return state.currentTeam === 'red' ? 'Red' : 'Blue';
+}
+
+/** Duet: agents on one player's key that have not been contacted yet. */
+export function duetAgentsLeft(state: CodenamesState, side: CodenamesTeam): number {
+  const key = state.duetKeys?.[side === 'red' ? 0 : 1] ?? [];
+  return key.filter((c, i) => c === 'G' && !state.revealed[i]).length;
+}
+
+/** A player whose agents are all found gives no more clues. */
+function nextDuetGiver(state: CodenamesState): CodenamesTeam {
+  const other: CodenamesTeam = state.currentTeam === 'red' ? 'blue' : 'red';
+  return duetAgentsLeft(state, other) > 0 ? other : state.currentTeam;
+}
+
+/** Duet: every turn costs a token; spending the last one starts sudden death. */
+function spendDuetTurn(state: CodenamesState, line: string): CodenamesState {
+  const tokens = Math.max(0, state.timerTokens - 1);
+  const suddenDeath = tokens === 0;
+  return {
+    ...state,
+    currentTeam: nextDuetGiver(state),
+    clue: null,
+    guessesThisTurn: 0,
+    timerTokens: tokens,
+    suddenDeath,
+    log: [suddenDeath ? `${line} Sudden death!` : `${line} ${tokens} timer tokens left.`, ...state.log].slice(0, 14),
+  };
+}
+
+export function canGuessCodenamesCard(state: CodenamesState, index: number): boolean {
+  if (state.winner !== null || index < 0 || index >= 25 || state.revealed[index]) return false;
+  if (!state.clue && !state.suddenDeath) return false;
+  if (state.mode === 'duet') {
+    return !state.neutralMarks[state.currentTeam === 'red' ? 0 : 1][index];
+  }
+  return true;
+}
+
 export function guessCodenamesCard(state: CodenamesState, index: number): CodenamesState {
-  if (state.winner !== null || index < 0 || index >= 25 || state.revealed[index]) return state;
+  if (!canGuessCodenamesCard(state, index)) return state;
 
   const revealed = [...state.revealed];
   const revealedKind = [...state.revealedKind];
-  revealed[index] = true;
   const word = state.words[index];
   const team = state.currentTeam;
   const opp: CodenamesTeam = team === 'red' ? 'blue' : 'red';
+  const guessesThisTurn = state.guessesThisTurn + 1;
 
   if (state.mode === 'classic' && state.classicKey) {
     const cell = state.classicKey[index];
-    const kind =
+    revealed[index] = true;
+    revealedKind[index] =
       cell === 'R' ? 'red' : cell === 'B' ? 'blue' : cell === 'X' ? 'assassin' : 'neutral';
-    revealedKind[index] = kind;
+    const next: CodenamesState = { ...state, revealed, revealedKind, guessesThisTurn };
+    const finish = (winner: CodenamesTeam, winReason: string, line: string): CodenamesState => ({
+      ...next,
+      clue: null,
+      winner,
+      winReason,
+      log: [line, ...state.log].slice(0, 14),
+    });
 
     if (cell === 'X') {
-      return {
-        ...state,
-        revealed,
-        revealedKind,
-        clue: null,
-        winner: opp,
-        winReason: `${team === 'red' ? 'Red' : 'Blue'} hit the ASSASSIN (${word})!`,
-        log: [`ASSASSIN! ${word} ended the game.`, ...state.log].slice(0, 14),
-      };
+      return finish(opp, `${sideLabel(state)} hit the ASSASSIN (${word})!`, `ASSASSIN! ${word} ended the game.`);
     }
-
-    const nextBase: CodenamesState = { ...state, revealed, revealedKind };
-    const rem = getRemainingAgents(nextBase);
-    if (rem.red === 0) {
-      return {
-        ...nextBase,
-        clue: null,
-        winner: 'red',
-        winReason: 'Red team found all their agents!',
-        log: [`${word} was RED — Red Team wins!`, ...state.log].slice(0, 14),
-      };
-    }
-    if (rem.blue === 0) {
-      return {
-        ...nextBase,
-        clue: null,
-        winner: 'blue',
-        winReason: 'Blue team found all their agents!',
-        log: [`${word} was BLUE — Blue Team wins!`, ...state.log].slice(0, 14),
-      };
-    }
+    const rem = getRemainingAgents(next);
+    if (rem.red === 0) return finish('red', 'Red team found all their agents!', `${word} was RED. Red Team wins!`);
+    if (rem.blue === 0) return finish('blue', 'Blue team found all their agents!', `${word} was BLUE. Blue Team wins!`);
 
     const hitOwn = (team === 'red' && cell === 'R') || (team === 'blue' && cell === 'B');
-    if (hitOwn) {
-      const nextGuesses = state.clue ? state.clue.guessesLeft - 1 : 0;
-      const turnContinues = state.clue ? nextGuesses > 0 : true;
-      return {
-        ...nextBase,
-        currentTeam: turnContinues ? team : opp,
-        clue: turnContinues && state.clue ? { ...state.clue, guessesLeft: nextGuesses } : null,
-        log: [`${word} → ${team.toUpperCase()} agent!${turnContinues ? '' : ' Turn ends.'}`, ...state.log].slice(0, 14),
-      };
-    }
-
+    const guessesLeft = (state.clue?.guessesLeft ?? 1) - 1;
+    const keep = hitOwn && guessesLeft > 0;
+    const result = hitOwn
+      ? `${word} → ${team.toUpperCase()} agent!${keep ? '' : ' Turn ends.'}`
+      : `${word} → ${cell === 'N' ? 'Bystander' : `${opp.toUpperCase()} agent`}! Turn passes.`;
     return {
-      ...nextBase,
-      currentTeam: opp,
-      clue: null,
-      log: [
-        `${word} → ${cell === 'N' ? 'Neutral bystander' : `${opp.toUpperCase()} agent`}! Turn passes.`,
-        ...state.log,
-      ].slice(0, 14),
+      ...next,
+      currentTeam: keep ? team : opp,
+      clue: keep && state.clue ? { ...state.clue, guessesLeft } : null,
+      guessesThisTurn: keep ? guessesThisTurn : 0,
+      log: [result, ...state.log].slice(0, 14),
     };
   }
 
-  // Duet Co-op Mode: the CLUE giver is `currentTeam`, so we check the clue giver's key!
   if (state.mode === 'duet' && state.duetKeys) {
-    const giverKey = state.currentTeam === 'red' ? state.duetKeys[0] : state.duetKeys[1];
-    const cell = giverKey[index];
-    revealedKind[index] = cell === 'G' ? 'green' : cell === 'X' ? 'assassin' : 'neutral';
+    // The guess is checked against the clue giver's key.
+    const side = team === 'red' ? 0 : 1;
+    const cell = state.duetKeys[side][index];
+    const lose = (next: CodenamesState, winReason: string): CodenamesState => ({
+      ...next,
+      clue: null,
+      winner: 'coop_loss',
+      winReason,
+      log: [winReason, ...state.log].slice(0, 14),
+    });
 
     if (cell === 'X') {
-      return {
-        ...state,
-        revealed,
-        revealedKind,
-        clue: null,
-        winner: 'coop_loss',
-        winReason: `Hit an Assassin (${word})! Mission failed.`,
-        log: [`ASSASSIN! ${word} ended the mission.`, ...state.log].slice(0, 14),
-      };
-    }
-
-    const nextBase: CodenamesState = { ...state, revealed, revealedKind };
-    const rem = getRemainingAgents(nextBase);
-    if (rem.green === 0) {
-      return {
-        ...nextBase,
-        clue: null,
-        winner: 'coop_win',
-        winReason: `Found all 15 agents with ${state.timerTokens} timer tokens left!`,
-        log: [`${word} → GREEN! All 15 agents found!`, ...state.log].slice(0, 14),
-      };
+      revealed[index] = true;
+      revealedKind[index] = 'assassin';
+      return lose({ ...state, revealed, revealedKind }, `Hit an Assassin (${word})! Mission failed.`);
     }
 
     if (cell === 'G') {
-      const nextGuesses = state.clue ? state.clue.guessesLeft - 1 : 1;
-      const keep = nextGuesses > 0;
-      return {
-        ...nextBase,
-        currentTeam: keep ? team : opp,
-        clue: keep && state.clue ? { ...state.clue, guessesLeft: nextGuesses } : null,
-        timerTokens: keep ? state.timerTokens : Math.max(0, state.timerTokens - 1),
-        log: [`${word} → GREEN agent! (${rem.green} left)`, ...state.log].slice(0, 14),
-      };
+      revealed[index] = true;
+      revealedKind[index] = 'green';
+      const next: CodenamesState = { ...state, revealed, revealedKind, guessesThisTurn };
+      const left = getRemainingAgents(next).green;
+      const line = `${word} → GREEN agent! (${left} left)`;
+      if (left === 0) {
+        return {
+          ...next,
+          clue: null,
+          winner: 'coop_win',
+          winReason: `Found all 15 agents with ${state.timerTokens} timer tokens left!`,
+          log: [line, ...state.log].slice(0, 14),
+        };
+      }
+      if (duetAgentsLeft(next, team) === 0) {
+        return state.suddenDeath
+          ? { ...next, currentTeam: nextDuetGiver(next), log: [line, ...state.log].slice(0, 14) }
+          : spendDuetTurn(next, line);
+      }
+      return { ...next, log: [line, ...state.log].slice(0, 14) };
     }
 
-    // Wrong guess (neutral) costs 1 timer token and swaps roles
-    const nextTokens = Math.max(0, state.timerTokens - 1);
-    if (nextTokens <= 0) {
-      return {
-        ...nextBase,
-        timerTokens: 0,
-        clue: null,
-        winner: 'coop_loss',
-        winReason: `Ran out of timer tokens with ${rem.green} agents left.`,
-        log: [`${word} → Neutral. Out of timer tokens!`, ...state.log].slice(0, 14),
-      };
-    }
-    return {
-      ...nextBase,
-      currentTeam: opp,
-      clue: null,
-      timerTokens: nextTokens,
-      log: [`${word} → Neutral bystander. ${nextTokens} timer tokens left.`, ...state.log].slice(0, 14),
-    };
+    const neutralMarks: [boolean[], boolean[]] = [[...state.neutralMarks[0]], [...state.neutralMarks[1]]];
+    neutralMarks[side][index] = true;
+    const next: CodenamesState = { ...state, neutralMarks, guessesThisTurn };
+    if (state.suddenDeath) return lose(next, `${word} was a bystander in sudden death. Mission failed.`);
+    return spendDuetTurn(next, `${word} → Bystander.`);
   }
 
   return state;
 }
 
+export function canEndCodenamesTurn(state: CodenamesState): boolean {
+  if (state.winner !== null) return false;
+  if (state.suddenDeath) return true;
+  return state.clue !== null && state.guessesThisTurn > 0;
+}
+
+/** Stop guessing. In sudden death this just swaps who is guessing. */
 export function endCodenamesTurn(state: CodenamesState): CodenamesState {
-  if (state.winner !== null) return state;
+  if (!canEndCodenamesTurn(state)) return state;
   const opp: CodenamesTeam = state.currentTeam === 'red' ? 'blue' : 'red';
   if (state.mode === 'duet') {
-    const nextTokens = Math.max(0, state.timerTokens - 1);
-    if (nextTokens <= 0) {
-      return {
-        ...state,
-        timerTokens: 0,
-        clue: null,
-        winner: 'coop_loss',
-        winReason: 'Out of timer tokens!',
-      };
-    }
-    return {
-      ...state,
-      currentTeam: opp,
-      clue: null,
-      timerTokens: nextTokens,
-      log: [`Turn ended — ${nextTokens} timer tokens left.`, ...state.log].slice(0, 14),
-    };
+    if (state.suddenDeath) return { ...state, currentTeam: opp };
+    return spendDuetTurn(state, 'Turn ended.');
   }
   return {
     ...state,
     currentTeam: opp,
     clue: null,
+    guessesThisTurn: 0,
     log: [`Turn passed to ${opp === 'red' ? 'Red' : 'Blue'} team.`, ...state.log].slice(0, 14),
   };
 }

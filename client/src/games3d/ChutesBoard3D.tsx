@@ -12,9 +12,11 @@ import {
 } from '@shared/games/chutesLadders';
 import type { ArcadeGameResult } from './Connect4Board3D';
 import {
+  applyCrispTexture,
   attachOrbitController,
   create3DDieMesh,
   createNumberTileTexture,
+  createSparkleSystem,
   createTabletopScene,
   getDieEulerForValue,
   type CameraPreset,
@@ -62,17 +64,39 @@ function squareCenterWorld(sq: number, y = 0.18): THREE.Vector3 {
 
 function buildPawn(colorHex: string): THREE.Group {
   const g = new THREE.Group();
-  const mat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.28, metalness: 0.25 });
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.22, 0.18, 20), mat);
-  base.position.y = 0.09;
-  base.castShadow = true;
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 0.42, 20), mat);
-  body.position.y = 0.35;
+  const mat = new THREE.MeshPhysicalMaterial({
+    color: colorHex,
+    roughness: 0.2,
+    metalness: 0.22,
+    clearcoat: 0.85,
+    clearcoatRoughness: 0.12,
+  });
+  const brassMat = new THREE.MeshStandardMaterial({
+    color: '#d4a351',
+    metalness: 0.85,
+    roughness: 0.22,
+  });
+  // Lathe-turned classic wooden pawn profile
+  const pts = [
+    new THREE.Vector2(0.0, 0.0),
+    new THREE.Vector2(0.22, 0.0),
+    new THREE.Vector2(0.22, 0.07),
+    new THREE.Vector2(0.18, 0.13),
+    new THREE.Vector2(0.15, 0.2),
+    new THREE.Vector2(0.11, 0.36),
+    new THREE.Vector2(0.085, 0.48),
+    new THREE.Vector2(0.12, 0.52),
+    new THREE.Vector2(0.0, 0.52),
+  ];
+  const body = new THREE.Mesh(new THREE.LatheGeometry(pts, 24), mat);
   body.castShadow = true;
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.145, 20, 16), mat);
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.024, 10, 20), brassMat);
+  collar.rotation.x = Math.PI / 2;
+  collar.position.y = 0.51;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.145, 24, 18), mat);
   head.position.y = 0.65;
   head.castShadow = true;
-  g.add(base, body, head);
+  g.add(body, collar, head);
   return g;
 }
 
@@ -175,18 +199,31 @@ export function ChutesBoard3D({
     const ctx = createTabletopScene(container);
     const { scene, camera, renderer } = ctx;
 
-    // Wooden board frame
+    // Rich mitered mahogany board frame + brushed brass corner brackets
     const boardBase = new THREE.Mesh(
-      new THREE.BoxGeometry(BOARD_SPAN + 0.6, 0.28, BOARD_SPAN + 0.6),
-      new THREE.MeshStandardMaterial({ color: '#452c1e', roughness: 0.62 }),
+      new THREE.BoxGeometry(BOARD_SPAN + 0.72, 0.3, BOARD_SPAN + 0.72),
+      new THREE.MeshStandardMaterial({ color: '#422416', roughness: 0.52, metalness: 0.08 }),
     );
     boardBase.position.y = -0.02;
     boardBase.castShadow = true;
     boardBase.receiveShadow = true;
     scene.add(boardBase);
 
-    // 100 serpentine numbered tiles
-    const tileGeo = new THREE.BoxGeometry(TILE_SIZE - 0.04, 0.06, TILE_SIZE - 0.04);
+    const brassMat = new THREE.MeshStandardMaterial({ color: '#d4a351', metalness: 0.85, roughness: 0.22 });
+    const cornerGeo = new THREE.BoxGeometry(0.55, 0.34, 0.55);
+    const ch = BOARD_SPAN / 2 + 0.16;
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const bracket = new THREE.Mesh(cornerGeo, brassMat);
+        bracket.position.set(sx * ch, -0.01, sz * ch);
+        scene.add(bracket);
+      }
+    }
+
+    const sparkles = createSparkleSystem(scene);
+
+    // 100 serpentine numbered tiles (256x256 anisotropic storybook tiles)
+    const tileGeo = new THREE.BoxGeometry(TILE_SIZE - 0.035, 0.06, TILE_SIZE - 0.035);
     for (let sq = 1; sq <= 100; sq++) {
       const { row, col } = squareToGridCoords(sq);
       const isAlt = (row + col) % 2 === 0;
@@ -202,48 +239,54 @@ export function ChutesBoard3D({
         badge === 'ladder'
           ? '#dcfce7'
           : badge === 'chute'
-            ? '#fee2e2'
+            ? '#ffe4e6'
             : isAlt
-              ? '#f7efe1'
-              : '#e6d5b8';
-      const tex = createNumberTileTexture(sq, bg, '#272019', badge);
+              ? '#fbf4e6'
+              : '#e8d7ba';
+      const tex = applyCrispTexture(createNumberTileTexture(sq, bg, '#272019', badge), renderer);
       const tile = new THREE.Mesh(
         tileGeo,
-        new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55 }),
+        new THREE.MeshStandardMaterial({ map: tex, roughness: 0.48 }),
       );
       tile.position.copy(squareCenterWorld(sq, 0.13));
       tile.receiveShadow = true;
       scene.add(tile);
     }
 
-    // 3D Wooden Ladders
-    const railMat = new THREE.MeshStandardMaterial({ color: '#d97706', roughness: 0.48 });
-    const rungMat = new THREE.MeshStandardMaterial({ color: '#f59e0b', roughness: 0.42 });
+    // 3D Varnished Oak Ladders with rounded end-caps
+    const railMat = new THREE.MeshPhysicalMaterial({ color: '#c47a27', roughness: 0.32, clearcoat: 0.55 });
+    const rungMat = new THREE.MeshStandardMaterial({ color: '#eab308', roughness: 0.34, metalness: 0.12 });
+    const capGeo = new THREE.SphereGeometry(0.055, 10, 8);
     for (const [startStr, endSq] of Object.entries(LADDERS)) {
       const startSq = Number(startStr);
       const a = squareCenterWorld(startSq, 0.28);
-      const b = squareCenterWorld(endSq, 0.34);
+      const b = squareCenterWorld(endSq, 0.36);
       const dir = new THREE.Vector3().subVectors(b, a);
       const len = dir.length();
-      const perp = new THREE.Vector3(-dir.z, 0, dir.x).normalize().multiplyScalar(0.16);
+      const perp = new THREE.Vector3(-dir.z, 0, dir.x).normalize().multiplyScalar(0.17);
 
       for (const side of [-1, 1]) {
         const ra = a.clone().addScaledVector(perp, side);
         const rb = b.clone().addScaledVector(perp, side);
         const curve = new THREE.LineCurve3(ra, rb);
-        const rail = new THREE.Mesh(new THREE.TubeGeometry(curve, 1, 0.04, 8, false), railMat);
+        const rail = new THREE.Mesh(new THREE.TubeGeometry(curve, 1, 0.044, 10, false), railMat);
         rail.castShadow = true;
         scene.add(rail);
+        const c1 = new THREE.Mesh(capGeo, brassMat);
+        c1.position.copy(ra);
+        const c2 = new THREE.Mesh(capGeo, brassMat);
+        c2.position.copy(rb);
+        scene.add(c1, c2);
       }
 
-      const rungs = Math.max(3, Math.floor(len / 0.55));
+      const rungs = Math.max(3, Math.floor(len / 0.52));
       for (let i = 1; i < rungs; i++) {
         const t = i / rungs;
         const center = a.clone().lerp(b, t);
         const p1 = center.clone().addScaledVector(perp, -1);
         const p2 = center.clone().addScaledVector(perp, 1);
         const rung = new THREE.Mesh(
-          new THREE.TubeGeometry(new THREE.LineCurve3(p1, p2), 1, 0.03, 6, false),
+          new THREE.TubeGeometry(new THREE.LineCurve3(p1, p2), 1, 0.032, 8, false),
           rungMat,
         );
         rung.castShadow = true;
@@ -251,28 +294,42 @@ export function ChutesBoard3D({
       }
     }
 
-    // 3D Curved Chutes (glossy coral/rose tubes)
-    const chuteMat = new THREE.MeshStandardMaterial({
-      color: '#e11d48',
-      roughness: 0.25,
-      metalness: 0.15,
-      transparent: true,
-      opacity: 0.88,
-    });
+    // 3D Multi-Hue Glossy Enamel Chutes with collar rings
+    const chutePalette = ['#e11d48', '#0ea5e9', '#9333ea', '#f97316'];
+    let chuteIdx = 0;
+    const collarGeo = new THREE.TorusGeometry(0.135, 0.032, 10, 18);
     for (const [topStr, botSq] of Object.entries(CHUTES)) {
       const topSq = Number(topStr);
-      const start = squareCenterWorld(topSq, 0.36);
+      const color = chutePalette[chuteIdx++ % chutePalette.length];
+      const chuteMat = new THREE.MeshPhysicalMaterial({
+        color,
+        roughness: 0.16,
+        metalness: 0.12,
+        clearcoat: 0.9,
+        clearcoatRoughness: 0.08,
+        transparent: true,
+        opacity: 0.92,
+      });
+      const start = squareCenterWorld(topSq, 0.38);
       const end = squareCenterWorld(botSq, 0.22);
       const mid1 = start.clone().lerp(end, 0.33);
-      mid1.y += 0.32;
-      mid1.x += Math.sin(topSq) * 0.45;
+      mid1.y += 0.36;
+      mid1.x += Math.sin(topSq) * 0.48;
       const mid2 = start.clone().lerp(end, 0.66);
-      mid2.y += 0.18;
-      mid2.x -= Math.sin(topSq) * 0.35;
+      mid2.y += 0.22;
+      mid2.x -= Math.sin(topSq) * 0.38;
       const curve = new THREE.CatmullRomCurve3([start, mid1, mid2, end]);
-      const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 20, 0.11, 10, false), chuteMat);
+      const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 28, 0.115, 14, false), chuteMat);
       tube.castShadow = true;
       scene.add(tube);
+
+      const startCollar = new THREE.Mesh(collarGeo, brassMat);
+      startCollar.position.copy(start);
+      startCollar.rotation.x = Math.PI / 2;
+      const endCollar = new THREE.Mesh(collarGeo, brassMat);
+      endCollar.position.copy(end);
+      endCollar.rotation.x = Math.PI / 2;
+      scene.add(startCollar, endCollar);
     }
 
     // Player Pawns
@@ -355,6 +412,7 @@ export function ChutesBoard3D({
       rafId = requestAnimationFrame(animate);
       const dt = Math.min(0.05, clock.getDelta());
       orbit.update();
+      sparkles.update(dt);
 
       if (diceAnim) {
         diceAnim.elapsed += dt;
@@ -379,8 +437,13 @@ export function ChutesBoard3D({
           } else {
             if (pawnAnim.elapsed - dt <= 0 && seg.sound) {
               if (seg.sound === 'hop') sfx.hop();
-              else if (seg.sound === 'ladder') sfx.ladder();
-              else if (seg.sound === 'chute') sfx.chute();
+              else if (seg.sound === 'ladder') {
+                sfx.ladder();
+                sparkles.burst(seg.to.clone().add(new THREE.Vector3(0, 0.4, 0)), '#34d399', 18);
+              } else if (seg.sound === 'chute') {
+                sfx.chute();
+                sparkles.burst(seg.to.clone().add(new THREE.Vector3(0, 0.3, 0)), '#fb7185', 14);
+              }
             }
             const t = Math.min(1, pawnAnim.elapsed / seg.dur);
             pawns[pawnAnim.player].position.lerpVectors(seg.from, seg.to, t);

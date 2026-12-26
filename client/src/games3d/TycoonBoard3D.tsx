@@ -48,8 +48,10 @@ import {
 } from '@shared/games/propertyTycoon';
 import type { ArcadeGameResult } from './Connect4Board3D';
 import {
+  applyCrispTexture,
   attachOrbitController,
   create3DDieMesh,
+  createSparkleSystem,
   createTabletopScene,
   createTycoonTileTexture,
   getDieEulerForValue,
@@ -87,38 +89,184 @@ function tileWorldPos(index: number, playerIndex = -1, y = 0.2): THREE.Vector3 {
   return new THREE.Vector3(x, y, z);
 }
 
+function createCenterBoardTexture(): THREE.CanvasTexture {
+  const size = 1024;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+
+  // Classic mint-baize parchment gradient
+  const g = ctx.createRadialGradient(size / 2, size / 2, 40, size / 2, size / 2, size * 0.68);
+  g.addColorStop(0, '#c8e0c7');
+  g.addColorStop(1, '#9ab99a');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+
+  // Ornate double gold filigree border
+  ctx.strokeStyle = '#1f3d28';
+  ctx.lineWidth = 14;
+  ctx.strokeRect(24, 24, size - 48, size - 48);
+  ctx.strokeStyle = '#b48731';
+  ctx.lineWidth = 5;
+  ctx.strokeRect(42, 42, size - 84, size - 84);
+
+  // Card slot outlines (Chest top-left, Chance bottom-right)
+  ctx.save();
+  ctx.translate(290, 290);
+  ctx.rotate(-Math.PI / 4);
+  ctx.strokeStyle = '#0369a1';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(-125, -78, 250, 156);
+  ctx.fillStyle = 'rgba(2,132,199,0.12)';
+  ctx.fillRect(-125, -78, 250, 156);
+  ctx.fillStyle = '#0c4a6e';
+  ctx.font = '800 24px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('COMMUNITY CHEST', 0, 0);
+  ctx.restore();
+
+  ctx.save();
+  ctx.translate(734, 734);
+  ctx.rotate(-Math.PI / 4);
+  ctx.strokeStyle = '#c2410c';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(-125, -78, 250, 156);
+  ctx.fillStyle = 'rgba(234,88,12,0.12)';
+  ctx.fillRect(-125, -78, 250, 156);
+  ctx.fillStyle = '#7c2d12';
+  ctx.font = '800 28px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('CHANCE ?', 0, 0);
+  ctx.restore();
+
+  // Classic diagonal red title emblem
+  ctx.save();
+  ctx.translate(size / 2, size / 2);
+  ctx.rotate(-Math.PI / 4);
+  ctx.fillStyle = '#b91c1c';
+  ctx.shadowColor = 'rgba(0,0,0,0.35)';
+  ctx.shadowBlur = 18;
+  ctx.fillRect(-295, -62, 590, 124);
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = '#fef08a';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(-286, -54, 572, 108);
+  ctx.fillStyle = '#faf6f0';
+  ctx.font = '900 54px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('PROPERTY TYCOON', 0, 2);
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createDeckTopTexture(title: string, bg: string, accent: string, symbol: string): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 160;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 256, 160);
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 10;
+  ctx.strokeRect(8, 8, 240, 144);
+  ctx.fillStyle = accent;
+  ctx.font = '900 66px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(symbol, 128, 66);
+  ctx.font = '800 22px sans-serif';
+  ctx.fillText(title, 128, 124);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createHouseModel(matWall: THREE.Material, matRoof: THREE.Material): THREE.Group {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.11, 0.14), matWall);
+  body.position.y = 0.055;
+  body.castShadow = true;
+  const roof = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.1, 4), matRoof);
+  roof.rotation.y = Math.PI / 4;
+  roof.position.y = 0.16;
+  roof.castShadow = true;
+  g.add(body, roof);
+  return g;
+}
+
+function createHotelModel(matWall: THREE.Material, matTrim: THREE.Material): THREE.Group {
+  const g = new THREE.Group();
+  const base = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.24, 0.2), matWall);
+  base.position.y = 0.12;
+  base.castShadow = true;
+  const crown = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.08, 0.16), matWall);
+  crown.position.y = 0.28;
+  crown.castShadow = true;
+  const trim = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.035, 0.22), matTrim);
+  trim.position.y = 0.24;
+  const awning = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.025, 0.06), matTrim);
+  awning.position.set(0, 0.08, 0.12);
+  g.add(base, crown, trim, awning);
+  return g;
+}
+
 function createToken(player: ArcadePlayer): THREE.Group {
   const g = new THREE.Group();
-  const mat = new THREE.MeshStandardMaterial({
+  const mat = new THREE.MeshPhysicalMaterial({
     color: player.colorHex,
-    roughness: 0.22,
-    metalness: 0.45,
+    roughness: 0.16,
+    metalness: 0.65,
+    clearcoat: 0.85,
   });
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 0.1, 16), mat);
-  base.position.y = 0.05;
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.21, 0.09, 20), mat);
+  base.position.y = 0.045;
   base.castShadow = true;
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(0.21, 0.022, 8, 24),
+    new THREE.MeshStandardMaterial({ color: player.colorHex, emissive: player.colorHex, emissiveIntensity: 0.6 }),
+  );
+  ring.rotation.x = Math.PI / 2;
+  ring.position.y = 0.02;
+  g.add(base, ring);
+
   if (player.index % 4 === 0) {
-    const mid = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 0.28, 14), mat);
+    // Classic Top Hat
+    const mid = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 0.3, 18), mat);
     mid.position.y = 0.22;
     mid.castShadow = true;
-    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.05, 14), mat);
-    brim.position.y = 0.36;
-    g.add(base, mid, brim);
+    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.045, 18), mat);
+    brim.position.y = 0.11;
+    g.add(mid, brim);
   } else if (player.index % 4 === 1) {
-    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.17, 0), mat);
-    gem.position.y = 0.28;
+    // Faceted Royal Gem
+    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 0), mat);
+    gem.position.y = 0.3;
     gem.castShadow = true;
-    g.add(base, gem);
+    g.add(gem);
   } else if (player.index % 4 === 2) {
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.36, 6), mat);
-    cone.position.y = 0.26;
-    cone.castShadow = true;
-    g.add(base, cone);
+    // Miniature Yacht
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.1, 0.32), mat);
+    hull.position.y = 0.14;
+    hull.castShadow = true;
+    const sail = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.32, 3), mat);
+    sail.position.y = 0.32;
+    sail.castShadow = true;
+    g.add(hull, sail);
   } else {
-    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.15, 16, 12), mat);
-    ball.position.y = 0.26;
-    ball.castShadow = true;
-    g.add(base, ball);
+    // Vintage Racer
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.11, 0.32), mat);
+    body.position.y = 0.15;
+    body.castShadow = true;
+    const cab = new THREE.Mesh(new THREE.SphereGeometry(0.09, 12, 10), mat);
+    cab.position.set(0, 0.22, -0.02);
+    g.add(body, cab);
   }
   return g;
 }
@@ -256,43 +404,66 @@ export function TycoonBoard3D({
     const { scene, camera, renderer } = ctx;
 
     const base = new THREE.Mesh(
-      new THREE.BoxGeometry(RING_SPAN + 0.6, 0.28, RING_SPAN + 0.6),
-      new THREE.MeshStandardMaterial({ color: '#3b2419', roughness: 0.62 }),
+      new THREE.BoxGeometry(RING_SPAN + 0.68, 0.3, RING_SPAN + 0.68),
+      new THREE.MeshStandardMaterial({ color: '#3b2114', roughness: 0.52, metalness: 0.08 }),
     );
     base.position.y = -0.02;
     base.castShadow = true;
     base.receiveShadow = true;
     scene.add(base);
 
+    const brassMat = new THREE.MeshStandardMaterial({ color: '#d4a351', metalness: 0.85, roughness: 0.22 });
+    const ch = RING_SPAN / 2 + 0.16;
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const corner = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.34, 0.55), brassMat);
+        corner.position.set(sx * ch, -0.01, sz * ch);
+        scene.add(corner);
+      }
+    }
+
+    const centerTex = applyCrispTexture(createCenterBoardTexture(), renderer);
     const center = new THREE.Mesh(
       new THREE.BoxGeometry(9 * CELL - 0.08, 0.12, 9 * CELL - 0.08),
-      new THREE.MeshStandardMaterial({ color: '#14533c', roughness: 0.88 }),
+      new THREE.MeshStandardMaterial({ map: centerTex, roughness: 0.72 }),
     );
     center.position.y = 0.08;
     center.receiveShadow = true;
     scene.add(center);
 
-    // Chance & Community Chest 3D Decks
+    // Printed 3D Chance & Community Chest Decks
+    const chestSideMat = new THREE.MeshStandardMaterial({ color: '#0369a1', roughness: 0.45 });
+    const chestTopMat = new THREE.MeshStandardMaterial({
+      map: applyCrispTexture(createDeckTopTexture('COMMUNITY CHEST', '#38bdf8', '#0c4a6e', '★'), renderer),
+      roughness: 0.42,
+    });
     const chestStack = new THREE.Mesh(
       new THREE.BoxGeometry(1.9, 0.26, 1.2),
-      new THREE.MeshStandardMaterial({ color: '#0284c7', roughness: 0.4 }),
+      [chestSideMat, chestSideMat, chestTopMat, chestSideMat, chestSideMat, chestSideMat],
     );
-    chestStack.position.set(-2.0, 0.24, -1.9);
+    chestStack.position.set(-2.0, 0.26, -2.0);
     chestStack.rotation.y = Math.PI / 4;
     chestStack.castShadow = true;
     scene.add(chestStack);
 
+    const chanceSideMat = new THREE.MeshStandardMaterial({ color: '#c2410c', roughness: 0.45 });
+    const chanceTopMat = new THREE.MeshStandardMaterial({
+      map: applyCrispTexture(createDeckTopTexture('CHANCE', '#fb923c', '#7c2d12', '?'), renderer),
+      roughness: 0.42,
+    });
     const chanceStack = new THREE.Mesh(
       new THREE.BoxGeometry(1.9, 0.26, 1.2),
-      new THREE.MeshStandardMaterial({ color: '#ea580c', roughness: 0.4 }),
+      [chanceSideMat, chanceSideMat, chanceTopMat, chanceSideMat, chanceSideMat, chanceSideMat],
     );
-    chanceStack.position.set(2.0, 0.24, 1.9);
+    chanceStack.position.set(2.0, 0.26, 2.0);
     chanceStack.rotation.y = Math.PI / 4;
     chanceStack.castShadow = true;
     scene.add(chanceStack);
 
+    const sparkles = createSparkleSystem(scene);
+
     const tileHitTargets: THREE.Mesh[] = [];
-    const tileGeo = new THREE.BoxGeometry(CELL - 0.04, 0.1, CELL - 0.04);
+    const tileGeo = new THREE.BoxGeometry(CELL - 0.035, 0.1, CELL - 0.035);
     for (const def of TYCOON_TILES) {
       const { side } = tileIndexToRingCoords(def.index);
       const isCorner =
@@ -302,10 +473,13 @@ export function TycoonBoard3D({
         : def.taxAmount
           ? `-$${def.taxAmount}`
           : undefined;
-      const tex = createTycoonTileTexture(def.shortName, def.colorHex, subText, isCorner);
+      const tex = applyCrispTexture(
+        createTycoonTileTexture(def.shortName, def.colorHex, subText, isCorner, def.kind),
+        renderer,
+      );
       const mesh = new THREE.Mesh(
         tileGeo,
-        new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55 }),
+        new THREE.MeshStandardMaterial({ map: tex, roughness: 0.48 }),
       );
       mesh.position.copy(tileWorldPos(def.index, -1, 0.12));
       if (side === 'left') mesh.rotation.y = -Math.PI / 2;
@@ -320,20 +494,19 @@ export function TycoonBoard3D({
     const buildGroup = new THREE.Group();
     scene.add(buildGroup);
 
-    const markerGeo = new THREE.BoxGeometry(CELL - 0.18, 0.04, 0.1);
-    const houseGeo = new THREE.BoxGeometry(0.14, 0.14, 0.14);
-    const hotelGeo = new THREE.BoxGeometry(0.24, 0.26, 0.19);
-    const mortgagedOverlayGeo = new THREE.BoxGeometry(CELL - 0.08, 0.02, CELL - 0.08);
+    const markerGeo = new THREE.BoxGeometry(CELL - 0.16, 0.045, 0.11);
+    const mortgagedOverlayGeo = new THREE.BoxGeometry(CELL - 0.08, 0.022, CELL - 0.08);
     const mortgagedMat = new THREE.MeshStandardMaterial({
       color: '#0f172a',
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.62,
     });
     const ownerMats = players.map(
-      (pl) => new THREE.MeshStandardMaterial({ color: pl.colorHex, roughness: 0.3 }),
+      (pl) => new THREE.MeshStandardMaterial({ color: pl.colorHex, roughness: 0.25, metalness: 0.35 }),
     );
-    const houseMat = new THREE.MeshStandardMaterial({ color: '#22c55e', roughness: 0.35 });
-    const hotelMat = new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.3 });
+    const houseWallMat = new THREE.MeshStandardMaterial({ color: '#16a34a', roughness: 0.38 });
+    const houseRoofMat = new THREE.MeshStandardMaterial({ color: '#15803d', roughness: 0.44 });
+    const hotelWallMat = new THREE.MeshPhysicalMaterial({ color: '#dc2626', roughness: 0.25, clearcoat: 0.6 });
 
     const syncBuildings = (next: TycoonState) => {
       while (buildGroup.children.length > 0) buildGroup.remove(buildGroup.children[0]);
@@ -363,20 +536,20 @@ export function TycoonBoard3D({
         }
 
         if (prop.houses === 5) {
-          const hotel = new THREE.Mesh(hotelGeo, hotelMat);
-          hotel.position.set(pos.x, 0.31, pos.z);
-          hotel.castShadow = true;
+          const hotel = createHotelModel(hotelWallMat, brassMat);
+          hotel.position.set(pos.x, 0.175, pos.z);
+          if (side === 'left') hotel.rotation.y = Math.PI / 2;
+          else if (side === 'right') hotel.rotation.y = -Math.PI / 2;
           buildGroup.add(hotel);
         } else if (prop.houses > 0) {
           for (let h = 0; h < prop.houses; h++) {
-            const house = new THREE.Mesh(houseGeo, houseMat);
-            const off = (h - (prop.houses - 1) / 2) * 0.18;
+            const house = createHouseModel(houseWallMat, houseRoofMat);
+            const off = (h - (prop.houses - 1) / 2) * 0.2;
             house.position.set(
               pos.x + (side === 'bottom' || side === 'top' ? off : 0),
-              0.25,
+              0.175,
               pos.z + (side === 'left' || side === 'right' ? off : 0),
             );
-            house.castShadow = true;
             buildGroup.add(house);
           }
         }
@@ -471,6 +644,7 @@ export function TycoonBoard3D({
       rafId = requestAnimationFrame(animate);
       const dt = Math.min(0.05, clock.getDelta());
       orbit.update();
+      sparkles.update(dt);
 
       if (diceAnim) {
         diceAnim.elapsed += dt;

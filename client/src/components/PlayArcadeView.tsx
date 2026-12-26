@@ -51,6 +51,15 @@ interface ArcadeMeta {
   rules: string[];
 }
 
+const GAME_EMOJI: Record<string, string> = {
+  tycoon: '🏠',
+  codenames: '🕵️',
+  ttr: '🚂',
+  settlers: '🏝️',
+  connect4: '🔴',
+  chutes: '🎲',
+};
+
 const ARCADE_GAMES: ArcadeMeta[] = [
   {
     id: 'tycoon',
@@ -81,9 +90,13 @@ const ARCADE_GAMES: ArcadeMeta[] = [
     badge: 'QR Secret Keys',
     hasQr: true,
     rules: [
-      'Classic mode: Red vs. Blue teams. Spymasters scan the QR code with their phones to view the secret key.',
-      'Duet Co-op mode: Both players scan their own separate QR key — find all 15 green agents before 9 timer tokens run out!',
-      'Tap any 3D card on the tablet to flip it. Avoid the Assassin!',
+      'Clue: one word and a number. It cannot be, contain, or be part of a word still on the table. Enter it before anyone taps.',
+      'Classic: the starting team has 9 agents, the other 8. You must guess at least once, and may guess up to the number plus one. A 0 or unlimited clue has no cap.',
+      'Classic: your own agent lets you keep going. A bystander or the other team’s agent ends your turn. The assassin loses the game at once.',
+      'Duet: find 15 agents together. Each player scans their own QR key; guesses are checked against the clue giver’s key.',
+      'Duet: guess as many as you like while you hit green. Every turn costs 1 of 9 timer tokens, and you guess at least once before stopping.',
+      'Duet: a bystander only counts against that giver’s side. The other player can still guess the card.',
+      'Duet: when the last token is spent, sudden death begins: no more clues, and any card that is not green loses.',
     ],
   },
   {
@@ -264,9 +277,15 @@ export function PlayArcadeView({
               key={game.id}
               type="button"
               onClick={() => openSetup(game)}
-              className={`group flex flex-col justify-between rounded-3xl border border-[#332E42] bg-gradient-to-br ${game.gradient} p-5 text-left transition hover:border-amber-400/70 active:scale-[0.99]`}
+              className={`group relative overflow-hidden shadow-lg shadow-black/40 flex flex-col justify-between rounded-3xl border border-[#332E42] bg-gradient-to-br ${game.gradient} p-5 text-left transition hover:border-amber-400/70 active:scale-[0.99]`}
             >
-              <div>
+              <span
+                aria-hidden
+                className="pointer-events-none absolute -bottom-3 right-3 select-none text-8xl opacity-15 transition group-hover:scale-110 group-hover:opacity-30"
+              >
+                {GAME_EMOJI[game.id]}
+              </span>
+              <div className="relative">
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-black/25 px-2.5 py-0.5 text-[10.5px] font-semibold text-amber-200">
                     {game.hasQr && <QrCode className="h-3 w-3" />}
@@ -277,7 +296,7 @@ export function PlayArcadeView({
                 <h3 className="mt-3 text-xl font-bold text-[#FAF6F0]">{game.title}</h3>
                 <p className="mt-1 text-xs leading-relaxed text-[#D7CFE3]">{game.subtitle}</p>
               </div>
-              <div className="mt-4 flex items-center justify-between">
+              <div className="relative mt-4 flex items-center justify-between">
                 <div className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-bold text-[#14111A] transition group-hover:bg-amber-400">
                   <Play className="h-3.5 w-3.5 fill-current" />
                   Setup &amp; Play

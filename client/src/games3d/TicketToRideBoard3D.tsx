@@ -27,7 +27,9 @@ import {
 import { QrCodeModal } from '../components/QrCodeModal';
 import type { ArcadeGameResult } from './Connect4Board3D';
 import {
+  applyCrispTexture,
   attachOrbitController,
+  createSparkleSystem,
   createTabletopScene,
   type CameraPreset,
   type OrbitController,
@@ -40,6 +42,150 @@ interface TicketToRideBoard3DProps {
   cameraPreset: CameraPreset;
   onFinish: (result: ArcadeGameResult) => void;
   resetToken: number;
+}
+
+function createVintageMapTexture(edition: TtrEdition, baseHex: string, oceanHex: string): THREE.CanvasTexture {
+  const w = 1024;
+  const h = 640;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+
+  // Sea/outer water wash
+  ctx.fillStyle = oceanHex;
+  ctx.fillRect(0, 0, w, h);
+
+  // Soft parchment continent backdrop
+  const landGrad = ctx.createRadialGradient(w / 2, h / 2, 60, w / 2, h / 2, w * 0.58);
+  landGrad.addColorStop(0, baseHex);
+  landGrad.addColorStop(1, edition === 'nordic' ? '#94a3b8' : edition === 'europe' ? '#9cb38c' : '#bfa67c');
+
+  ctx.fillStyle = landGrad;
+  ctx.beginPath();
+  if (edition === 'usa') {
+    ctx.roundRect(42, 42, w - 84, h - 84, 72);
+  } else if (edition === 'europe') {
+    ctx.ellipse(w * 0.52, h * 0.52, w * 0.45, h * 0.43, -0.05, 0, Math.PI * 2);
+  } else {
+    ctx.ellipse(w * 0.5, h * 0.5, w * 0.43, h * 0.42, 0.1, 0, Math.PI * 2);
+  }
+  ctx.fill();
+
+  // Coastal double line halo
+  ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+  ctx.lineWidth = 10;
+  ctx.stroke();
+
+  // Subtle vintage latitude / longitude gridlines
+  ctx.strokeStyle = 'rgba(60, 44, 28, 0.12)';
+  ctx.lineWidth = 2;
+  for (let gx = 96; gx < w; gx += 96) {
+    ctx.beginPath();
+    ctx.moveTo(gx, 24);
+    ctx.lineTo(gx, h - 24);
+    ctx.stroke();
+  }
+  for (let gy = 80; gy < h; gy += 80) {
+    ctx.beginPath();
+    ctx.moveTo(24, gy);
+    ctx.lineTo(w - 24, gy);
+    ctx.stroke();
+  }
+
+  // Ornate brass-ink double border frame
+  ctx.strokeStyle = '#3b281a';
+  ctx.lineWidth = 12;
+  ctx.strokeRect(14, 14, w - 28, h - 28);
+  ctx.strokeStyle = '#c89c45';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(28, 28, w - 56, h - 56);
+
+  // Subtle compass rose in bottom-left corner
+  const cx = 104;
+  const cy = h - 98;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.strokeStyle = 'rgba(40,28,16,0.45)';
+  ctx.fillStyle = 'rgba(40,28,16,0.35)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(0, 0, 34, 0, Math.PI * 2);
+  ctx.stroke();
+  for (let i = 0; i < 4; i++) {
+    ctx.rotate(Math.PI / 2);
+    ctx.beginPath();
+    ctx.moveTo(0, -40);
+    ctx.lineTo(9, 0);
+    ctx.lineTo(-9, 0);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Vintage edition stamp top-center
+  ctx.fillStyle = 'rgba(40,28,16,0.22)';
+  ctx.font = '900 32px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(
+    edition === 'usa' ? 'UNITED STATES RAILWAY' : edition === 'europe' ? 'CONTINENTAL EUROPE' : 'NORDIC EXPRESS',
+    w / 2,
+    68,
+  );
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createTrainCarModel(colorHex: string, segLen: number, isLoco: boolean): THREE.Group {
+  const g = new THREE.Group();
+  const len = Math.min(0.46, Math.max(0.24, segLen * 0.8));
+  const bodyMat = new THREE.MeshPhysicalMaterial({
+    color: colorHex,
+    roughness: 0.22,
+    metalness: 0.35,
+    clearcoat: 0.8,
+  });
+  const chassisMat = new THREE.MeshStandardMaterial({ color: '#18181b', roughness: 0.65, metalness: 0.4 });
+  const stripeMat = new THREE.MeshStandardMaterial({ color: '#fef08a', metalness: 0.65, roughness: 0.3 });
+
+  const chassis = new THREE.Mesh(new THREE.BoxGeometry(len, 0.06, 0.17), chassisMat);
+  chassis.position.y = 0.03;
+  const body = new THREE.Mesh(new THREE.BoxGeometry(len * 0.94, 0.13, 0.155), bodyMat);
+  body.position.y = 0.12;
+  body.castShadow = true;
+  const roof = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.072, len * 0.92, 10), bodyMat);
+  roof.rotation.z = Math.PI / 2;
+  roof.scale.set(1, 1, 0.55);
+  roof.position.y = 0.19;
+  const stripe = new THREE.Mesh(new THREE.BoxGeometry(len * 0.96, 0.025, 0.162), stripeMat);
+  stripe.position.y = 0.12;
+  g.add(chassis, body, roof, stripe);
+
+  if (isLoco) {
+    const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.02, 0.09, 10), chassisMat);
+    stack.position.set(len * 0.26, 0.25, 0);
+    g.add(stack);
+  }
+  return g;
+}
+
+function createStationPavilion(colorHex: string): THREE.Group {
+  const g = new THREE.Group();
+  const mat = new THREE.MeshPhysicalMaterial({ color: colorHex, roughness: 0.25, metalness: 0.3, clearcoat: 0.7 });
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.27, 0.24, 8), mat);
+  base.position.y = 0.12;
+  base.castShadow = true;
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(0.21, 14, 10, 0, Math.PI * 2, 0, Math.PI / 2), mat);
+  dome.position.y = 0.24;
+  const spire = new THREE.Mesh(
+    new THREE.ConeGeometry(0.05, 0.18, 6),
+    new THREE.MeshStandardMaterial({ color: '#d4a351', metalness: 0.85, roughness: 0.2 }),
+  );
+  spire.position.y = 0.52;
+  g.add(base, dome, spire);
+  return g;
 }
 
 function createLabelSprite(text: string, isStar = false): THREE.Sprite {
@@ -240,37 +386,53 @@ export function TicketToRideBoard3D({
     const ctx = createTabletopScene(container);
     const { scene, camera, renderer } = ctx;
 
-    // Edition-styled 3D ocean base + parchment continental map board
+    // Edition-styled 3D ocean base + framed vintage cartographic map board
     const ocean = new THREE.Mesh(
-      new THREE.BoxGeometry(13.8, 0.22, 9.2),
-      new THREE.MeshStandardMaterial({ color: mapDef.oceanColor, roughness: 0.3, metalness: 0.12 }),
+      new THREE.BoxGeometry(13.9, 0.24, 9.3),
+      new THREE.MeshPhysicalMaterial({
+        color: mapDef.oceanColor,
+        roughness: 0.18,
+        metalness: 0.22,
+        clearcoat: 0.75,
+      }),
     );
     ocean.position.y = -0.06;
     ocean.receiveShadow = true;
     scene.add(ocean);
 
+    const brassMat = new THREE.MeshStandardMaterial({ color: '#d4a351', metalness: 0.85, roughness: 0.24 });
+    const mapTex = applyCrispTexture(
+      createVintageMapTexture(edition, mapDef.boardColor, mapDef.oceanColor),
+      renderer,
+    );
+    const edgeMat = new THREE.MeshStandardMaterial({ color: '#3b2416', roughness: 0.6 });
+    const topMapMat = new THREE.MeshStandardMaterial({ map: mapTex, roughness: 0.72 });
     const board = new THREE.Mesh(
       new THREE.BoxGeometry(12.6, 0.16, 8.2),
-      new THREE.MeshStandardMaterial({ color: mapDef.boardColor, roughness: 0.8 }),
+      [edgeMat, edgeMat, topMapMat, edgeMat, edgeMat, edgeMat],
     );
     board.position.y = 0.06;
     board.receiveShadow = true;
     board.castShadow = true;
     scene.add(board);
 
+    const sparkles = createSparkleSystem(scene);
+    const starFinials: THREE.Mesh[] = [];
+
     const cityById = new Map(mapDef.cities.map((c) => [c.id, c]));
     const cityHitTargets: THREE.Mesh[] = [];
     const routeHitTargets: THREE.Mesh[] = [];
 
-    // City 3D discs + labels
-    const cityGeo = new THREE.CylinderGeometry(0.22, 0.25, 0.12, 20);
+    // Brass-rimmed city plazas + spinning Star Hub finials (Nordic)
+    const cityGeo = new THREE.CylinderGeometry(0.22, 0.26, 0.12, 24);
+    const plazaRingGeo = new THREE.TorusGeometry(0.24, 0.025, 8, 24);
     for (const c of mapDef.cities) {
       const disc = new THREE.Mesh(
         cityGeo,
         new THREE.MeshStandardMaterial({
           color: c.isStar ? '#f59e0b' : '#262232',
-          roughness: 0.38,
-          metalness: 0.25,
+          roughness: 0.32,
+          metalness: 0.35,
         }),
       );
       disc.position.set(c.x, 0.2, c.z);
@@ -279,8 +441,29 @@ export function TicketToRideBoard3D({
       scene.add(disc);
       cityHitTargets.push(disc);
 
+      const ring = new THREE.Mesh(plazaRingGeo, brassMat);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.set(c.x, 0.25, c.z);
+      scene.add(ring);
+
+      if (c.isStar) {
+        const star = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.14, 0),
+          new THREE.MeshStandardMaterial({
+            color: '#fef08a',
+            emissive: '#f59e0b',
+            emissiveIntensity: 0.9,
+            metalness: 0.6,
+            roughness: 0.2,
+          }),
+        );
+        star.position.set(c.x, 0.44, c.z);
+        scene.add(star);
+        starFinials.push(star);
+      }
+
       const label = createLabelSprite(c.name, c.isStar);
-      label.position.set(c.x, 0.56, c.z - 0.28);
+      label.position.set(c.x, c.isStar ? 0.72 : 0.56, c.z - 0.28);
       scene.add(label);
     }
 
@@ -288,8 +471,8 @@ export function TicketToRideBoard3D({
     const stationsGroup = new THREE.Group();
     scene.add(routesGroup, stationsGroup);
 
-    const trainCarGeo = new THREE.BoxGeometry(0.32, 0.2, 0.17);
-    const stationGeo = new THREE.ConeGeometry(0.24, 0.52, 4);
+    const tieGeo = new THREE.BoxGeometry(0.05, 0.03, 0.24);
+    const tieMat = new THREE.MeshStandardMaterial({ color: '#452c1e', roughness: 0.85 });
 
     const syncMap = (next: TtrState) => {
       while (routesGroup.children.length > 0) routesGroup.remove(routesGroup.children[0]);
@@ -326,15 +509,23 @@ export function TicketToRideBoard3D({
           const sx = c1.x + dx * frac + nx * lateral;
           const sz = c1.z + dz * frac + nz * lateral;
 
+          // Timber cross-tie under unclaimed slots
+          if (owner === undefined) {
+            const tie = new THREE.Mesh(tieGeo, tieMat);
+            tie.position.set(sx, 0.155, sz);
+            tie.rotation.y = angleY;
+            routesGroup.add(tie);
+          }
+
           // Base track slot
           const slotColor = owner !== undefined ? players[owner].colorHex : TTR_COLOR_HEX[r.color];
           const slot = new THREE.Mesh(
             new THREE.BoxGeometry(Math.max(0.18, segLen * 0.84), 0.06, 0.2),
             new THREE.MeshStandardMaterial({
               color: slotColor,
-              roughness: 0.4,
+              roughness: 0.36,
               emissive: canClaim ? '#fef08a' : r.isTunnel ? '#334155' : '#000000',
-              emissiveIntensity: canClaim ? 0.42 : 0.12,
+              emissiveIntensity: canClaim ? 0.42 : 0.14,
             }),
           );
           slot.position.set(sx, 0.18, sz);
@@ -343,52 +534,48 @@ export function TicketToRideBoard3D({
           routesGroup.add(slot);
           routeHitTargets.push(slot);
 
-          // Miniature 3D Train Car on claimed routes!
+          // Multi-part 3D Miniature Train Car (with locomotive smokestack on first car!)
           if (owner !== undefined) {
-            const car = new THREE.Mesh(
-              trainCarGeo,
-              new THREE.MeshStandardMaterial({
-                color: players[owner].colorHex,
-                roughness: 0.28,
-                metalness: 0.35,
-              }),
-            );
-            car.scale.x = Math.min(1.25, Math.max(0.6, (segLen * 0.78) / 0.32));
-            car.position.set(sx, 0.3, sz);
+            const car = createTrainCarModel(players[owner].colorHex, segLen, i === 0);
+            car.position.set(sx, 0.21, sz);
             car.rotation.y = angleY;
-            car.castShadow = true;
             routesGroup.add(car);
           }
         }
 
-        // Ferry/Tunnel subtle midpoint marker
-        if (owner === undefined && (r.ferryWilds || r.isTunnel)) {
+        // Ferry/Tunnel 3D architectural markers
+        if (owner === undefined && r.ferryWilds) {
           const mx = (c1.x + c2.x) / 2 + nx * lateral;
           const mz = (c1.z + c2.z) / 2 + nz * lateral;
-          const marker = new THREE.Mesh(
-            new THREE.OctahedronGeometry(0.11, 0),
+          const ferry = new THREE.Mesh(
+            new THREE.OctahedronGeometry(0.12, 0),
             new THREE.MeshStandardMaterial({
-              color: r.ferryWilds ? '#38bdf8' : '#0f172a',
-              emissive: r.ferryWilds ? '#0284c7' : '#f59e0b',
-              emissiveIntensity: 0.45,
+              color: '#38bdf8',
+              emissive: '#0284c7',
+              emissiveIntensity: 0.65,
             }),
           );
-          marker.position.set(mx, 0.32, mz);
-          routesGroup.add(marker);
+          ferry.position.set(mx, 0.33, mz);
+          routesGroup.add(ferry);
+        } else if (owner === undefined && r.isTunnel) {
+          const mx = (c1.x + c2.x) / 2 + nx * lateral;
+          const mz = (c1.z + c2.z) / 2 + nz * lateral;
+          const arch = new THREE.Mesh(
+            new THREE.TorusGeometry(0.14, 0.04, 8, 12, Math.PI),
+            new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.85 }),
+          );
+          arch.position.set(mx, 0.2, mz);
+          arch.rotation.y = angleY + Math.PI / 2;
+          routesGroup.add(arch);
         }
       }
 
-      // 3D Train Stations (Europe)
+      // 3D Domed Railway Station Pavilions (Europe)
       for (const [cityId, owner] of Object.entries(next.stations)) {
         const c = cityById.get(cityId);
         if (!c) continue;
-        const st = new THREE.Mesh(
-          stationGeo,
-          new THREE.MeshStandardMaterial({ color: players[owner].colorHex, roughness: 0.3 }),
-        );
-        st.rotation.y = Math.PI / 4;
-        st.position.set(c.x, 0.5, c.z);
-        st.castShadow = true;
+        const st = createStationPavilion(players[owner].colorHex);
+        st.position.set(c.x, 0.26, c.z);
         stationsGroup.add(st);
       }
     };
@@ -419,9 +606,15 @@ export function TicketToRideBoard3D({
     orbitRef.current = orbit;
 
     let rafId = 0;
+    const clock = new THREE.Clock();
     const animate = () => {
       rafId = requestAnimationFrame(animate);
+      const dt = Math.min(0.05, clock.getDelta());
       orbit.update();
+      sparkles.update(dt);
+      for (const star of starFinials) {
+        star.rotation.y += dt * 1.4;
+      }
       renderer.render(scene, camera);
     };
     animate();

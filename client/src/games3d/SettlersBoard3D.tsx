@@ -25,9 +25,11 @@ import {
 } from '@shared/games/islandSettlers';
 import type { ArcadeGameResult } from './Connect4Board3D';
 import {
+  applyCrispTexture,
   attachOrbitController,
   create3DDieMesh,
   createChitTexture,
+  createSparkleSystem,
   createTabletopScene,
   getDieEulerForValue,
   type CameraPreset,
@@ -63,30 +65,85 @@ const RESOURCE_META: Record<ResourceType, { label: string; emoji: string; pill: 
   ore: { label: 'Ore', emoji: '⛰️', pill: 'bg-slate-700/60 border-slate-400/40 text-slate-200' },
 };
 
+function createTerrainTopTexture(terrain: HexTerrain): THREE.CanvasTexture {
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  const base = TERRAIN_COLOR[terrain];
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, size, size);
+
+  if (terrain === 'wheat') {
+    // Golden crop furrows
+    ctx.strokeStyle = 'rgba(180,120,20,0.4)';
+    ctx.lineWidth = 8;
+    for (let y = 16; y < size; y += 22) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(size, y + 6);
+      ctx.stroke();
+    }
+  } else if (terrain === 'desert') {
+    // Wind-rippled sand dunes
+    ctx.strokeStyle = 'rgba(166,130,78,0.35)';
+    ctx.lineWidth = 6;
+    for (let y = 20; y < size; y += 28) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.quadraticCurveTo(size / 2, y + 14, size, y);
+      ctx.stroke();
+    }
+  } else {
+    // Organic speckled biome texture
+    for (let i = 0; i < 160; i++) {
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.09)' : 'rgba(0,0,0,0.1)';
+      const r = 4 + Math.random() * 14;
+      ctx.beginPath();
+      ctx.arc(Math.random() * size, Math.random() * size, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 function createSettlementMesh(colorHex: string, isCity: boolean): THREE.Group {
   const g = new THREE.Group();
-  const mat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.3, metalness: 0.2 });
+  const mat = new THREE.MeshPhysicalMaterial({
+    color: colorHex,
+    roughness: 0.25,
+    metalness: 0.2,
+    clearcoat: 0.65,
+  });
+  const stoneMat = new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.85 });
   if (!isCity) {
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.05, 0.28), stoneMat);
+    pad.position.y = 0.025;
     const body = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.2, 0.22), mat);
-    body.position.y = 0.1;
+    body.position.y = 0.14;
     body.castShadow = true;
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.18, 4), mat);
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.19, 4), mat);
     roof.rotation.y = Math.PI / 4;
-    roof.position.y = 0.29;
+    roof.position.y = 0.33;
     roof.castShadow = true;
-    g.add(body, roof);
+    g.add(pad, body, roof);
   } else {
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.06, 0.32), stoneMat);
+    pad.position.y = 0.03;
     const base = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.24, 0.26), mat);
-    base.position.y = 0.12;
+    base.position.y = 0.16;
     base.castShadow = true;
-    const tower = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.44, 0.24), mat);
-    tower.position.set(0.08, 0.22, 0);
+    const tower = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.46, 0.24), mat);
+    tower.position.set(0.08, 0.28, 0);
     tower.castShadow = true;
-    const spire = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.22, 4), mat);
+    const spire = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.24, 4), mat);
     spire.rotation.y = Math.PI / 4;
-    spire.position.set(0.08, 0.54, 0);
+    spire.position.set(0.08, 0.62, 0);
     spire.castShadow = true;
-    g.add(base, tower, spire);
+    g.add(pad, base, tower, spire);
   }
   return g;
 }
@@ -260,14 +317,47 @@ export function SettlersBoard3D({
     const ctx = createTabletopScene(container);
     const { scene, camera, renderer } = ctx;
 
-    // Shimmering ocean disc surrounding the island
+    // Layered deep ocean + shallow turquoise coastal shelf + wooden harbors
     const ocean = new THREE.Mesh(
-      new THREE.CylinderGeometry(7.2, 7.2, 0.22, 48),
-      new THREE.MeshStandardMaterial({ color: '#0e4f78', roughness: 0.25, metalness: 0.18 }),
+      new THREE.CylinderGeometry(7.35, 7.55, 0.24, 64),
+      new THREE.MeshPhysicalMaterial({
+        color: '#0c4a6e',
+        roughness: 0.14,
+        metalness: 0.22,
+        clearcoat: 0.85,
+        clearcoatRoughness: 0.1,
+      }),
     );
     ocean.position.y = -0.1;
     ocean.receiveShadow = true;
     scene.add(ocean);
+
+    const coastalShelf = new THREE.Mesh(
+      new THREE.CylinderGeometry(5.55, 5.75, 0.08, 6),
+      new THREE.MeshStandardMaterial({ color: '#0e7490', roughness: 0.3, transparent: true, opacity: 0.65 }),
+    );
+    coastalShelf.position.y = 0.0;
+    scene.add(coastalShelf);
+
+    const oceanRim = new THREE.Mesh(
+      new THREE.TorusGeometry(7.35, 0.11, 12, 64),
+      new THREE.MeshStandardMaterial({ color: '#d4a351', metalness: 0.82, roughness: 0.25 }),
+    );
+    oceanRim.rotation.x = Math.PI / 2;
+    oceanRim.position.y = 0.02;
+    scene.add(oceanRim);
+
+    const dockMat = new THREE.MeshStandardMaterial({ color: '#7c4a2b', roughness: 0.72 });
+    for (let i = 0; i < 6; i++) {
+      const ang = (i * Math.PI) / 3 + 0.15;
+      const dock = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.08, 0.32), dockMat);
+      dock.position.set(Math.cos(ang) * 5.2, 0.08, Math.sin(ang) * 5.2);
+      dock.rotation.y = -ang;
+      dock.castShadow = true;
+      scene.add(dock);
+    }
+
+    const sparkles = createSparkleSystem(scene);
 
     const islandGroup = new THREE.Group();
     const piecesGroup = new THREE.Group();
@@ -299,11 +389,10 @@ export function SettlersBoard3D({
       hexHitTargets.length = 0;
 
       for (const hex of next.hexes) {
-        const mat = new THREE.MeshStandardMaterial({
-          color: TERRAIN_COLOR[hex.terrain],
-          roughness: 0.72,
-        });
-        const tile = new THREE.Mesh(hexGeo, mat);
+        const topTex = applyCrispTexture(createTerrainTopTexture(hex.terrain), renderer);
+        const sideMat = new THREE.MeshStandardMaterial({ color: '#5c4b3b', roughness: 0.82 });
+        const topMat = new THREE.MeshStandardMaterial({ map: topTex, roughness: 0.74 });
+        const tile = new THREE.Mesh(hexGeo, [sideMat, topMat, sideMat]);
         tile.position.set(hex.x, 0.16, hex.z);
         tile.castShadow = true;
         tile.receiveShadow = true;
@@ -311,48 +400,104 @@ export function SettlersBoard3D({
         islandGroup.add(tile);
         hexHitTargets.push(tile);
 
-        // Minimal 3D terrain props for rich tabletop feel
+        // Rich miniature 3D biome dioramas
         if (hex.terrain === 'wood') {
-          const treeMat = new THREE.MeshStandardMaterial({ color: '#14532d', roughness: 0.8 });
-          for (const [ox, oz] of [[-0.45, -0.3], [0.42, -0.25], [0.1, 0.45]]) {
-            const cone = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.42, 6), treeMat);
-            cone.position.set(hex.x + ox, 0.54, hex.z + oz);
-            cone.castShadow = true;
-            islandGroup.add(cone);
+          const trunkMat = new THREE.MeshStandardMaterial({ color: '#5c3a21', roughness: 0.85 });
+          const foliageDark = new THREE.MeshStandardMaterial({ color: '#14532d', roughness: 0.78 });
+          const foliageMid = new THREE.MeshStandardMaterial({ color: '#166534', roughness: 0.74 });
+          for (const [ox, oz, sc] of [[-0.48, -0.28, 1.0], [0.46, -0.22, 0.88], [0.08, 0.48, 0.95]]) {
+            const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.18 * sc, 6), trunkMat);
+            trunk.position.set(hex.x + ox, 0.42, hex.z + oz);
+            const c1 = new THREE.Mesh(new THREE.ConeGeometry(0.18 * sc, 0.28 * sc, 6), foliageDark);
+            c1.position.set(hex.x + ox, 0.54, hex.z + oz);
+            c1.castShadow = true;
+            const c2 = new THREE.Mesh(new THREE.ConeGeometry(0.13 * sc, 0.24 * sc, 6), foliageMid);
+            c2.position.set(hex.x + ox, 0.68, hex.z + oz);
+            c2.castShadow = true;
+            islandGroup.add(trunk, c1, c2);
           }
         } else if (hex.terrain === 'ore') {
-          const rockMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.85 });
-          const peak = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.52, 5), rockMat);
-          peak.position.set(hex.x - 0.38, 0.58, hex.z - 0.32);
-          peak.castShadow = true;
-          islandGroup.add(peak);
+          const rockMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.86 });
+          const snowMat = new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.6 });
+          const peak1 = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.62, 5), rockMat);
+          peak1.position.set(hex.x - 0.36, 0.64, hex.z - 0.28);
+          peak1.castShadow = true;
+          const cap1 = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.22, 5), snowMat);
+          cap1.position.set(hex.x - 0.36, 0.84, hex.z - 0.28);
+          const peak2 = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.42, 5), rockMat);
+          peak2.position.set(hex.x + 0.42, 0.52, hex.z + 0.26);
+          peak2.castShadow = true;
+          islandGroup.add(peak1, cap1, peak2);
         } else if (hex.terrain === 'brick') {
           const hillMat = new THREE.MeshStandardMaterial({ color: '#9a3412', roughness: 0.8 });
-          const hill = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.32, 0.18, 6), hillMat);
-          hill.position.set(hex.x + 0.38, 0.4, hex.z + 0.32);
-          islandGroup.add(hill);
+          const clayMat = new THREE.MeshStandardMaterial({ color: '#c2410c', roughness: 0.78 });
+          const h1 = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.34, 0.2, 6), hillMat);
+          h1.position.set(hex.x + 0.38, 0.42, hex.z + 0.3);
+          h1.castShadow = true;
+          const h2 = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 0.14, 6), clayMat);
+          h2.position.set(hex.x - 0.42, 0.39, hex.z - 0.26);
+          islandGroup.add(h1, h2);
+        } else if (hex.terrain === 'wheat') {
+          const baleMat = new THREE.MeshStandardMaterial({ color: '#eab308', roughness: 0.78 });
+          for (const [ox, oz] of [[-0.4, 0.32], [0.42, -0.3]]) {
+            const bale = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.24, 10), baleMat);
+            bale.rotation.z = Math.PI / 2;
+            bale.position.set(hex.x + ox, 0.41, hex.z + oz);
+            bale.castShadow = true;
+            islandGroup.add(bale);
+          }
+        } else if (hex.terrain === 'sheep') {
+          const woolMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.9 });
+          for (const [ox, oz] of [[-0.42, 0.3], [-0.28, 0.42], [0.4, -0.28]]) {
+            const sheep = new THREE.Mesh(new THREE.SphereGeometry(0.085, 10, 8), woolMat);
+            sheep.scale.set(1.2, 0.9, 0.9);
+            sheep.position.set(hex.x + ox, 0.4, hex.z + oz);
+            sheep.castShadow = true;
+            islandGroup.add(sheep);
+          }
+        } else if (hex.terrain === 'desert') {
+          const cactusMat = new THREE.MeshStandardMaterial({ color: '#15803d', roughness: 0.75 });
+          const cStem = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.36, 8), cactusMat);
+          cStem.position.set(hex.x + 0.44, 0.5, hex.z + 0.3);
+          const cArm = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, 0.14, 6), cactusMat);
+          cArm.rotation.z = Math.PI / 2;
+          cArm.position.set(hex.x + 0.52, 0.54, hex.z + 0.3);
+          islandGroup.add(cStem, cArm);
         }
 
         if (hex.number !== null) {
+          const chitTex = applyCrispTexture(createChitTexture(hex.number), renderer);
           const chit = new THREE.Mesh(
             chitGeo,
-            new THREE.MeshStandardMaterial({ map: createChitTexture(hex.number), roughness: 0.45 }),
+            new THREE.MeshStandardMaterial({ map: chitTex, roughness: 0.42 }),
           );
-          chit.position.set(hex.x, 0.36, hex.z);
+          chit.position.set(hex.x, 0.37, hex.z);
+          chit.castShadow = true;
           chit.userData = { kind: 'hex', hexId: hex.id };
           islandGroup.add(chit);
           hexHitTargets.push(chit);
         }
       }
 
-      // Robber pawn
+      // Sculpted obsidian hooded Robber statue
       robberMesh = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.15, 0.24, 0.56, 16),
-        new THREE.MeshStandardMaterial({ color: '#18181b', roughness: 0.35, metalness: 0.2 }),
+        new THREE.LatheGeometry(
+          [
+            new THREE.Vector2(0, 0),
+            new THREE.Vector2(0.24, 0),
+            new THREE.Vector2(0.22, 0.08),
+            new THREE.Vector2(0.15, 0.34),
+            new THREE.Vector2(0.18, 0.44),
+            new THREE.Vector2(0.13, 0.62),
+            new THREE.Vector2(0, 0.68),
+          ],
+          18,
+        ),
+        new THREE.MeshPhysicalMaterial({ color: '#18181b', roughness: 0.25, metalness: 0.35, clearcoat: 0.6 }),
       );
       robberMesh.castShadow = true;
       const rHex = next.hexes[next.robberHexId];
-      robberMesh.position.set(rHex.x, 0.62, rHex.z);
+      robberMesh.position.set(rHex.x, 0.38, rHex.z);
       islandGroup.add(robberMesh);
     };
 
@@ -382,7 +527,7 @@ export function SettlersBoard3D({
 
       if (robberMesh) {
         const rh = next.hexes[next.robberHexId];
-        robberMesh.position.set(rh.x, 0.62, rh.z);
+        robberMesh.position.set(rh.x, 0.38, rh.z);
       }
 
       // Placed Roads
@@ -503,6 +648,7 @@ export function SettlersBoard3D({
       const dt = Math.min(0.05, clock.getDelta());
       const t = clock.elapsedTime;
       orbit.update();
+      sparkles.update(dt);
 
       const pulse = 1 + Math.sin(t * 5) * 0.1;
       for (const obj of interactGroup.children) {

@@ -12,6 +12,7 @@ import {
 } from '@shared/games/connect4';
 import {
   attachOrbitController,
+  createSparkleSystem,
   createTabletopScene,
   type CameraPreset,
   type OrbitController,
@@ -212,10 +213,12 @@ export function Connect4Board3D({
     });
     frameGeo.translate(0, 0, -frameDepth / 2);
 
-    const frameMat = new THREE.MeshStandardMaterial({
-      color: '#1e3a8a',
-      roughness: 0.34,
-      metalness: 0.25,
+    const frameMat = new THREE.MeshPhysicalMaterial({
+      color: '#17378a',
+      roughness: 0.24,
+      metalness: 0.35,
+      clearcoat: 0.72,
+      clearcoatRoughness: 0.14,
     });
     const frameMesh = new THREE.Mesh(frameGeo, frameMat);
     const frameCenterY = FRAME_BOTTOM_Y + BOARD_HEIGHT / 2 - 0.15;
@@ -224,26 +227,63 @@ export function Connect4Board3D({
     frameMesh.receiveShadow = true;
     scene.add(frameMesh);
 
-    // Side walnut legs
-    const legGeo = new THREE.BoxGeometry(0.42, 1.4, 2.3);
-    const legMat = new THREE.MeshStandardMaterial({ color: '#452c1e', roughness: 0.65 });
+    const brassMat = new THREE.MeshStandardMaterial({
+      color: '#d4a351',
+      metalness: 0.85,
+      roughness: 0.24,
+    });
+    // Walnut + brushed brass side pillars & sculpted feet
+    const legGeo = new THREE.BoxGeometry(0.46, 1.35, 2.5);
+    const legMat = new THREE.MeshStandardMaterial({ color: '#452c1e', roughness: 0.52 });
+    const pillarGeo = new THREE.CylinderGeometry(0.14, 0.14, BOARD_HEIGHT + 0.5, 16);
     for (const side of [-1, 1]) {
       const leg = new THREE.Mesh(legGeo, legMat);
-      leg.position.set(side * (hw + 0.18), 0.55, 0);
+      leg.position.set(side * (hw + 0.2), 0.54, 0);
       leg.castShadow = true;
       leg.receiveShadow = true;
       scene.add(leg);
+
+      const pillar = new THREE.Mesh(pillarGeo, brassMat);
+      pillar.position.set(side * (hw + 0.12), frameCenterY, 0);
+      pillar.castShadow = true;
+      scene.add(pillar);
+
+      const finial = new THREE.Mesh(new THREE.SphereGeometry(0.2, 16, 12), brassMat);
+      finial.position.set(side * (hw + 0.12), frameCenterY + BOARD_HEIGHT / 2 + 0.3, 0);
+      scene.add(finial);
     }
 
-    // Bottom tray bar
+    // Bottom tray bar + brass accent trim
     const tray = new THREE.Mesh(
-      new THREE.BoxGeometry(BOARD_WIDTH + 0.7, 0.35, 1.1),
+      new THREE.BoxGeometry(BOARD_WIDTH + 0.85, 0.36, 1.2),
       legMat,
     );
     tray.position.set(0, 0.1, 0);
     tray.receiveShadow = true;
     tray.castShadow = true;
     scene.add(tray);
+    const trayTrim = new THREE.Mesh(
+      new THREE.BoxGeometry(BOARD_WIDTH + 0.4, 0.06, 1.26),
+      brassMat,
+    );
+    trayTrim.position.set(0, 0.29, 0);
+    scene.add(trayTrim);
+
+    // Soft glowing vertical column beam for active column
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: '#fde68a',
+      transparent: true,
+      opacity: 0.09,
+      depthWrite: false,
+    });
+    const colBeam = new THREE.Mesh(
+      new THREE.BoxGeometry(CELL_SPACING * 0.9, BOARD_HEIGHT + 0.9, 0.9),
+      beamMat,
+    );
+    colBeam.position.set(colToX(3), frameCenterY + 0.2, 0);
+    scene.add(colBeam);
+
+    const sparkles = createSparkleSystem(scene);
 
     // Invisible column hit targets for crisp touch/tap raycasting
     const hitTargets: THREE.Mesh[] = [];
@@ -257,30 +297,37 @@ export function Connect4Board3D({
       hitTargets.push(box);
     }
 
-    // Disc geometry & materials
-    const discGeo = new THREE.CylinderGeometry(0.43, 0.43, 0.36, 32);
+    // Sculpted medallion disc geometry & glossy metallic materials
+    const discGeo = new THREE.CylinderGeometry(0.43, 0.43, 0.36, 36);
     discGeo.rotateX(Math.PI / 2);
-    const p1Mat = new THREE.MeshStandardMaterial({
+    const medallionRimGeo = new THREE.TorusGeometry(0.28, 0.04, 12, 28);
+    const p1Mat = new THREE.MeshPhysicalMaterial({
       color: '#f59e0b',
-      roughness: 0.22,
-      metalness: 0.32,
+      roughness: 0.16,
+      metalness: 0.38,
+      clearcoat: 0.9,
+      clearcoatRoughness: 0.1,
     });
-    const p2Mat = new THREE.MeshStandardMaterial({
-      color: '#fb7185',
-      roughness: 0.22,
-      metalness: 0.32,
+    const p2Mat = new THREE.MeshPhysicalMaterial({
+      color: '#e11d48',
+      roughness: 0.16,
+      metalness: 0.35,
+      clearcoat: 0.9,
+      clearcoatRoughness: 0.1,
     });
+    const p1InnerMat = new THREE.MeshStandardMaterial({ color: '#fde68a', metalness: 0.65, roughness: 0.25 });
+    const p2InnerMat = new THREE.MeshStandardMaterial({ color: '#fecdd3', metalness: 0.55, roughness: 0.28 });
     const ghostP1Mat = new THREE.MeshStandardMaterial({
       color: '#fbbf24',
       transparent: true,
-      opacity: 0.55,
-      roughness: 0.2,
+      opacity: 0.58,
+      roughness: 0.18,
     });
     const ghostP2Mat = new THREE.MeshStandardMaterial({
       color: '#fda4af',
       transparent: true,
-      opacity: 0.55,
-      roughness: 0.2,
+      opacity: 0.58,
+      roughness: 0.18,
     });
 
     const ghostDisc = new THREE.Mesh(discGeo, ghostP1Mat);
@@ -290,21 +337,36 @@ export function Connect4Board3D({
     // Discs group + animations
     const discsGroup = new THREE.Group();
     scene.add(discsGroup);
-    const ringGeo = new THREE.TorusGeometry(0.48, 0.055, 14, 32);
+    const ringGeo = new THREE.TorusGeometry(0.48, 0.06, 16, 36);
     const ringMat = new THREE.MeshStandardMaterial({
       color: '#fef08a',
       emissive: '#f59e0b',
-      emissiveIntensity: 0.9,
-      roughness: 0.2,
+      emissiveIntensity: 1.25,
+      roughness: 0.15,
     });
     const winRings: THREE.Mesh[] = [];
 
     interface DropAnim {
-      mesh: THREE.Mesh;
+      mesh: THREE.Object3D;
       targetY: number;
       vy: number;
     }
     const dropAnims: DropAnim[] = [];
+
+    const makeDiscGroup = (player: 1 | 2): THREE.Group => {
+      const g = new THREE.Group();
+      const body = new THREE.Mesh(discGeo, player === 1 ? p1Mat : p2Mat);
+      body.castShadow = true;
+      body.receiveShadow = true;
+      g.add(body);
+      const innerMat = player === 1 ? p1InnerMat : p2InnerMat;
+      const frontRing = new THREE.Mesh(medallionRimGeo, innerMat);
+      frontRing.position.z = 0.185;
+      const backRing = frontRing.clone();
+      backRing.position.z = -0.185;
+      g.add(frontRing, backRing);
+      return g;
+    };
 
     const syncBoard = (next: Connect4State, animateLast = false) => {
       while (discsGroup.children.length > 0) {
@@ -317,7 +379,7 @@ export function Connect4Board3D({
         for (let c = 0; c < CONNECT4_COLS; c++) {
           const val = next.board[r][c];
           if (val === 0) continue;
-          const mesh = new THREE.Mesh(discGeo, val === 1 ? p1Mat : p2Mat);
+          const mesh = makeDiscGroup(val);
           const targetY = rowToY(r);
           const isLast =
             animateLast &&
@@ -325,8 +387,6 @@ export function Connect4Board3D({
             next.lastMove.row === r &&
             next.lastMove.col === c;
           mesh.position.set(colToX(c), isLast ? FRAME_BOTTOM_Y + BOARD_HEIGHT + 0.85 : targetY, 0);
-          mesh.castShadow = true;
-          mesh.receiveShadow = true;
           discsGroup.add(mesh);
           if (isLast) {
             dropAnims.push({ mesh, targetY, vy: 0 });
@@ -337,12 +397,15 @@ export function Connect4Board3D({
       if (next.winningCells.length >= 4) {
         for (const [r, c] of next.winningCells) {
           const ring = new THREE.Mesh(ringGeo, ringMat);
-          ring.position.set(colToX(c), rowToY(r), 0.24);
+          ring.position.set(colToX(c), rowToY(r), 0.25);
           discsGroup.add(ring);
           const backRing = ring.clone();
-          backRing.position.z = -0.24;
+          backRing.position.z = -0.25;
           discsGroup.add(backRing);
           winRings.push(ring, backRing);
+          if (animateLast) {
+            sparkles.burst(new THREE.Vector3(colToX(c), rowToY(r), 0.35), '#fde047', 12);
+          }
         }
       }
     };
@@ -387,6 +450,7 @@ export function Connect4Board3D({
       const t = clock.elapsedTime;
 
       orbit.update();
+      sparkles.update(dt);
 
       // Update drop physics with bounce
       for (let i = dropAnims.length - 1; i >= 0; i--) {
@@ -398,18 +462,22 @@ export function Connect4Board3D({
           if (Math.abs(a.vy) > 3.2) {
             a.vy = -a.vy * 0.32;
           } else {
+            sparkles.burst(new THREE.Vector3(a.mesh.position.x, a.targetY, 0.25), stateRef.current.currentPlayer === 1 ? '#fb7185' : '#fbbf24', 6);
             dropAnims.splice(i, 1);
           }
         }
       }
 
-      // Floating preview disc
+      // Floating preview disc + column glow beam
       const cur = stateRef.current;
       const showGhost = cur.winner === null && getAvailableRow(cur.board, hoverColRef.current) !== -1;
       ghostDisc.visible = showGhost;
+      colBeam.visible = showGhost;
       if (showGhost) {
         ghostDisc.material = cur.currentPlayer === 1 ? ghostP1Mat : ghostP2Mat;
+        beamMat.color.set(cur.currentPlayer === 1 ? '#fbbf24' : '#fb7185');
         ghostDisc.position.x += (colToX(hoverColRef.current) - ghostDisc.position.x) * 0.22;
+        colBeam.position.x = ghostDisc.position.x;
         ghostDisc.position.y = FRAME_BOTTOM_Y + BOARD_HEIGHT + 0.65 + Math.sin(t * 4) * 0.1;
       }
 

@@ -76,3 +76,24 @@ body {
 .animate-dice-roll {
   animation: gn-dice-spin 0.36s cubic-bezier(0.22, 1, 0.36, 1);
 }
+
+/* A warm lamp over the table. */
+body {
+  background-image:
+    radial-gradient(900px 420px at 50% -10%, rgba(245, 158, 11, 0.13), transparent 70%),
+    radial-gradient(700px 500px at 100% 100%, rgba(99, 102, 241, 0.1), transparent 70%);
+  background-attachment: fixed;
+}
+
+#root {
+  background-color: transparent;
+}
+
+button:not(:disabled):active {
+  transform: scale(0.97);
+}
+
+:focus-visible {
+  outline: 2px solid var(--gn-amber);
+  outline-offset: 2px;
+}

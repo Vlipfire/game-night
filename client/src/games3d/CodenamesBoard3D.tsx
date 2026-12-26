@@ -2,7 +2,11 @@ import { QrCode, RotateCcw, Send, Shield, SkipForward } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import {
+  canEndCodenamesTurn,
+  canGuessCodenamesCard,
+  codenamesClueProblem,
   createCodenamesState,
+  UNLIMITED_CLUE,
   encodeCodenamesQrHash,
   endCodenamesTurn,
   getRemainingAgents,
@@ -16,7 +20,9 @@ import { getQrBaseUrl } from '@shared/games/players';
 import { QrCodeModal } from '../components/QrCodeModal';
 import type { ArcadeGameResult } from './Connect4Board3D';
 import {
+  applyCrispTexture,
   attachOrbitController,
+  createSparkleSystem,
   createTabletopScene,
   type CameraPreset,
   type OrbitController,
@@ -36,35 +42,64 @@ const CARD_H = 1.24;
 const GAP_X = 0.22;
 const GAP_Z = 0.22;
 
-function createWordCardTexture(word: string, bg = '#efe7d6', text = '#1e1915', border = '#c6b89c'): THREE.CanvasTexture {
+function createWordCardTexture(word: string, bg = '#f3ebdb', text = '#1c1612', border = '#b9a889', marks: string[] = []): THREE.CanvasTexture {
   const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 160;
+  c.width = 512;
+  c.height = 320;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, 256, 160);
 
+  // Tactile linen espionage dossier gradient
+  const g = ctx.createLinearGradient(0, 0, 512, 320);
+  g.addColorStop(0, '#faf4e8');
+  g.addColorStop(1, bg);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 512, 320);
+
+  // Subtle paper grain specks
+  ctx.fillStyle = 'rgba(110,88,60,0.04)';
+  for (let i = 0; i < 120; i++) {
+    ctx.fillRect((i * 73) % 512, (i * 137) % 320, 4, 2);
+  }
+
+  // Outer card frame + inner hairline double border
   ctx.strokeStyle = border;
-  ctx.lineWidth = 10;
-  ctx.strokeRect(5, 5, 246, 150);
+  ctx.lineWidth = 18;
+  ctx.strokeRect(9, 9, 494, 302);
+  ctx.strokeStyle = 'rgba(45,34,24,0.22)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(32, 32, 448, 256);
 
-  // Subtle top nameplate bar
-  ctx.fillStyle = 'rgba(0,0,0,0.08)';
-  ctx.fillRect(16, 18, 224, 18);
+  // Corner brass-ink registration ticks
+  ctx.fillStyle = 'rgba(120,90,52,0.4)';
+  for (const [cx, cy] of [[44, 44], [468, 44], [44, 276], [468, 276]]) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
-  // Inner word frame
-  ctx.fillStyle = '#faf6f0';
-  ctx.fillRect(18, 62, 220, 74);
-  ctx.strokeStyle = 'rgba(0,0,0,0.12)';
-  ctx.lineWidth = 3;
-  ctx.strokeRect(18, 62, 220, 74);
-
+  // The word fills the card so it reads from across the table.
   ctx.fillStyle = text;
-  const fontSize = word.length >= 11 ? 24 : word.length >= 8 ? 30 : 36;
+  let fontSize = 104;
   ctx.font = `900 ${fontSize}px sans-serif`;
+  while (fontSize > 48 && ctx.measureText(word).width > 420) {
+    fontSize -= 4;
+    ctx.font = `900 ${fontSize}px sans-serif`;
+  }
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(word, 128, 100);
+  ctx.fillText(word, 256, marks.length ? 208 : 164);
+
+  // Duet: who already found a bystander here. The other player may still guess it.
+  marks.forEach((mark, i) => {
+    ctx.fillStyle = '#7c6d50';
+    ctx.fillRect(36 + i * 228, 28, 212, 76);
+    ctx.strokeStyle = '#efe7d6';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(36 + i * 228, 28, 212, 76);
+    ctx.fillStyle = '#fff';
+    ctx.font = '900 46px sans-serif';
+    ctx.fillText(mark, 142 + i * 228, 68);
+  });
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -75,33 +110,42 @@ function createRevealedTexture(
   word: string,
   kind: 'red' | 'blue' | 'green' | 'neutral' | 'assassin',
 ): THREE.CanvasTexture {
-  const palette: Record<typeof kind, { bg: string; border: string; label: string; text: string }> = {
-    red: { bg: '#dc2626', border: '#fca5a5', label: 'RED AGENT', text: '#fff' },
-    blue: { bg: '#2563eb', border: '#93c5fd', label: 'BLUE AGENT', text: '#fff' },
-    green: { bg: '#059669', border: '#6ee7b7', label: 'AGENT FOUND', text: '#fff' },
-    neutral: { bg: '#c9bea6', border: '#9b8e75', label: 'BYSTANDER', text: '#2a221a' },
-    assassin: { bg: '#18181b', border: '#f59e0b', label: 'ASSASSIN ☠', text: '#fbbf24' },
+  const palette: Record<typeof kind, { bg1: string; bg2: string; border: string; label: string; text: string; emblem: string }> = {
+    red: { bg1: '#ef4444', bg2: '#991b1b', border: '#fecaca', label: 'RED AGENT', text: '#fff', emblem: '★' },
+    blue: { bg1: '#3b82f6', bg2: '#1e3a8a', border: '#bfdbfe', label: 'BLUE AGENT', text: '#fff', emblem: '◆' },
+    green: { bg1: '#10b981', bg2: '#065f46', border: '#a7f3d0', label: 'AGENT FOUND', text: '#fff', emblem: '✓' },
+    neutral: { bg1: '#d8ceb8', bg2: '#a89a7e', border: '#f5efe2', label: 'BYSTANDER', text: '#2a221a', emblem: '○' },
+    assassin: { bg1: '#27272a', bg2: '#09090b', border: '#f59e0b', label: 'ASSASSIN', text: '#fbbf24', emblem: '☠' },
   };
   const p = palette[kind];
   const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 160;
+  c.width = 512;
+  c.height = 320;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = p.bg;
-  ctx.fillRect(0, 0, 256, 160);
-  ctx.strokeStyle = p.border;
-  ctx.lineWidth = 10;
-  ctx.strokeRect(5, 5, 246, 150);
+  const g = ctx.createLinearGradient(0, 0, 512, 320);
+  g.addColorStop(0, p.bg1);
+  g.addColorStop(1, p.bg2);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 512, 320);
 
-  ctx.fillStyle = p.text;
-  ctx.font = '900 26px sans-serif';
+  // Subtle emblem watermark
+  ctx.fillStyle = 'rgba(255,255,255,0.12)';
+  ctx.font = '900 190px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(p.label, 128, 62);
+  ctx.fillText(p.emblem, 256, 160);
 
-  ctx.font = '700 22px sans-serif';
-  ctx.globalAlpha = 0.85;
-  ctx.fillText(word, 128, 114);
+  ctx.strokeStyle = p.border;
+  ctx.lineWidth = 16;
+  ctx.strokeRect(8, 8, 496, 304);
+
+  ctx.fillStyle = p.text;
+  ctx.font = '900 52px sans-serif';
+  ctx.fillText(p.label, 256, 126);
+
+  ctx.font = '800 44px sans-serif';
+  ctx.globalAlpha = 0.88;
+  ctx.fillText(word, 256, 224);
   ctx.globalAlpha = 1;
 
   const tex = new THREE.CanvasTexture(c);
@@ -145,6 +189,7 @@ export function CodenamesBoard3D({
   const [state, setState] = useState<CodenamesState>(() => createCodenamesState(mode));
   const [clueWord, setClueWord] = useState('');
   const [clueCount, setClueCount] = useState(2);
+  const [notice, setNotice] = useState('');
   const [qrView, setQrView] = useState<'classic' | 'duet1' | 'duet2' | null>(null);
 
   const stateRef = useRef(state);
@@ -165,7 +210,7 @@ export function CodenamesBoard3D({
     const rem = getRemainingAgents(next);
     window.setTimeout(() => {
       onFinish({
-        gameTitle: mode === 'duet' ? 'Codenames: Duet (3D)' : 'Codenames (3D)',
+        gameTitle: next.mode === 'duet' ? 'Codenames: Duet (3D)' : 'Codenames (3D)',
         outcome:
           next.winner === 'red' || next.winner === 'coop_win'
             ? 'player1'
@@ -182,9 +227,12 @@ export function CodenamesBoard3D({
 
   useEffect(() => {
     const fresh = createCodenamesState(mode);
+    // The 3D scene is built after this on first mount, and must draw the same deal as the key.
+    stateRef.current = fresh;
     finishedReportedRef.current = false;
     setState(fresh);
     setClueWord('');
+    setNotice('');
     setQrView(null);
     sceneApiRef.current?.rebuildCards(fresh);
   }, [mode, resetToken]);
@@ -198,39 +246,53 @@ export function CodenamesBoard3D({
     } else if (cameraPreset === 'p2') {
       orbitRef.current.setPreset({ theta: Math.PI, phi: 0.72, radius: 12.2, target: new THREE.Vector3(0, 0, 0) });
     } else {
-      orbitRef.current.setPreset({ theta: 0.12, phi: 0.65, radius: 12.6, target: new THREE.Vector3(0, 0, 0) });
+      orbitRef.current.setPreset({ theta: 0, phi: 0.4, radius: 12.4, target: new THREE.Vector3(0, 0, 0) });
     }
   }, [cameraPreset]);
 
   function handleGuess(index: number) {
     const cur = stateRef.current;
-    if (cur.winner !== null || cur.revealed[index]) return;
+    if (!canGuessCodenamesCard(cur, index)) {
+      if (cur.winner === null && !cur.revealed[index]) {
+        setNotice(cur.clue || cur.suddenDeath ? 'You already found a bystander there.' : 'Enter the clue first, then tap a card.');
+      }
+      return;
+    }
     const next = guessCodenamesCard(cur, index);
     const kind = next.revealedKind[index];
+    setNotice('');
     if (kind) {
       if (kind === 'assassin') sfx.chute();
       else if (kind === 'neutral') sfx.discDrop();
       else sfx.cash();
       sceneApiRef.current?.flipCard(index, kind, next.words[index]);
+    } else {
+      sfx.discDrop();
+      sceneApiRef.current?.rebuildCards(next);
     }
+    stateRef.current = next;
     setState(next);
     if (next.winner) reportFinish(next);
   }
 
   function handleSubmitClue(e: React.FormEvent) {
     e.preventDefault();
-    if (!clueWord.trim()) return;
+    const problem = codenamesClueProblem(stateRef.current, clueWord);
+    if (problem) {
+      setNotice(problem);
+      return;
+    }
     sfx.build();
+    setNotice('');
     setState((s) => submitCodenamesClue(s, clueWord, clueCount));
     setClueWord('');
   }
 
   function handleEndTurn() {
-    setState((s) => {
-      const next = endCodenamesTurn(s);
-      if (next.winner) reportFinish(next);
-      return next;
-    });
+    const next = endCodenamesTurn(stateRef.current);
+    setNotice('');
+    setState(next);
+    if (next.winner) reportFinish(next);
   }
 
   function handleNewBoard() {
@@ -238,6 +300,7 @@ export function CodenamesBoard3D({
     finishedReportedRef.current = false;
     setState(fresh);
     setClueWord('');
+    setNotice('');
     setQrView(null);
     sceneApiRef.current?.rebuildCards(fresh);
   }
@@ -249,21 +312,36 @@ export function CodenamesBoard3D({
     const ctx = createTabletopScene(container);
     const { scene, camera, renderer } = ctx;
 
-    // Felt mat underneath 5x5 cards
+    // Dark espionage leather desk mat with brass corner rivets
+    const matW = 5 * (CARD_W + GAP_X) + 1.0;
+    const matD = 5 * (CARD_H + GAP_Z) + 1.0;
     const mat = new THREE.Mesh(
-      new THREE.BoxGeometry(5 * (CARD_W + GAP_X) + 0.8, 0.12, 5 * (CARD_H + GAP_Z) + 0.8),
-      new THREE.MeshStandardMaterial({ color: '#1b262c', roughness: 0.88 }),
+      new THREE.BoxGeometry(matW, 0.14, matD),
+      new THREE.MeshStandardMaterial({ color: '#172126', roughness: 0.72, metalness: 0.12 }),
     );
     mat.position.y = -0.05;
     mat.receiveShadow = true;
     scene.add(mat);
+
+    const brassMat = new THREE.MeshStandardMaterial({ color: '#d4a351', metalness: 0.85, roughness: 0.24 });
+    const rivetGeo = new THREE.CylinderGeometry(0.11, 0.11, 0.06, 16);
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const rivet = new THREE.Mesh(rivetGeo, brassMat);
+        rivet.position.set(sx * (matW / 2 - 0.28), 0.04, sz * (matD / 2 - 0.28));
+        scene.add(rivet);
+      }
+    }
+
+    const sparkles = createSparkleSystem(scene);
+    let hoverIdx: number | null = null;
 
     const cardsGroup = new THREE.Group();
     scene.add(cardsGroup);
     const cardMeshes: THREE.Mesh[] = [];
     const flipAnims = new Map<number, { progress: number; targetKind: 'red' | 'blue' | 'green' | 'neutral' | 'assassin'; word: string; swapped: boolean }>();
 
-    const cardGeo = new THREE.BoxGeometry(CARD_W, 0.12, CARD_H);
+    const cardGeo = new THREE.BoxGeometry(CARD_W, 0.13, CARD_H);
 
     const rebuildCards = (next: CodenamesState) => {
       while (cardsGroup.children.length > 0) cardsGroup.remove(cardsGroup.children[0]);
@@ -277,16 +355,24 @@ export function CodenamesBoard3D({
         const z = (row - 2) * (CARD_H + GAP_Z);
 
         const kind = next.revealedKind[i];
-        const topTex =
+        const rawTex =
           next.revealed[i] && kind
             ? createRevealedTexture(next.words[i], kind)
-            : createWordCardTexture(next.words[i]);
+            : createWordCardTexture(next.words[i], undefined, undefined, undefined, [
+                ...(next.neutralMarks[0][i] ? ['P1 ✕'] : []),
+                ...(next.neutralMarks[1][i] ? ['P2 ✕'] : []),
+              ]);
+        const topTex = applyCrispTexture(rawTex, renderer);
 
-        const sideMat = new THREE.MeshStandardMaterial({ color: '#b5a68c', roughness: 0.65 });
-        const topMat = new THREE.MeshStandardMaterial({ map: topTex, roughness: 0.5 });
-        // BoxGeometry faces: +X, -X, +Y (top), -Y (bottom), +Z, -Z
+        const sideMat = new THREE.MeshStandardMaterial({ color: '#a89678', roughness: 0.62 });
+        const topMat = new THREE.MeshPhysicalMaterial({
+          map: topTex,
+          roughness: 0.34,
+          clearcoat: next.revealed[i] ? 0.55 : 0.2,
+          clearcoatRoughness: 0.22,
+        });
         const mesh = new THREE.Mesh(cardGeo, [sideMat, sideMat, topMat, topMat, sideMat, sideMat]);
-        mesh.position.set(x, 0.08, z);
+        mesh.position.set(x, 0.09, z);
         mesh.castShadow = true;
         mesh.receiveShadow = true;
         mesh.userData = { index: i };
@@ -301,6 +387,12 @@ export function CodenamesBoard3D({
       word: string,
     ) => {
       flipAnims.set(index, { progress: 0, targetKind: kind, word, swapped: false });
+      const cm = cardMeshes[index];
+      if (cm && kind !== 'neutral') {
+        const burstColor =
+          kind === 'red' ? '#ef4444' : kind === 'blue' ? '#3b82f6' : kind === 'green' ? '#10b981' : '#f59e0b';
+        sparkles.burst(cm.position.clone().add(new THREE.Vector3(0, 0.3, 0)), burstColor, 16);
+      }
     };
 
     sceneApiRef.current = { rebuildCards, flipCard };
@@ -310,10 +402,15 @@ export function CodenamesBoard3D({
     const orbit = attachOrbitController(
       renderer.domElement,
       camera,
-      { theta: 0.12, phi: 0.65, radius: 12.6, target: new THREE.Vector3(0, 0, 0) },
+      { theta: 0, phi: 0.4, radius: 12.4, target: new THREE.Vector3(0, 0, 0) },
       {
         minRadius: 6,
         maxRadius: 19,
+        onHover: (x, y) => {
+          raycaster.setFromCamera(new THREE.Vector2(x, y), camera);
+          const hits = raycaster.intersectObjects(cardMeshes);
+          hoverIdx = hits.length > 0 ? (hits[0].object.userData.index as number) : null;
+        },
         onTap: (x, y) => {
           raycaster.setFromCamera(new THREE.Vector2(x, y), camera);
           const hits = raycaster.intersectObjects(cardMeshes);
@@ -332,6 +429,15 @@ export function CodenamesBoard3D({
       rafId = requestAnimationFrame(animate);
       const dt = Math.min(0.05, clock.getDelta());
       orbit.update();
+      sparkles.update(dt);
+
+      // Subtle tactile hover lift on unrevealed cards
+      for (let i = 0; i < cardMeshes.length; i++) {
+        if (flipAnims.has(i)) continue;
+        const m = cardMeshes[i];
+        const targetY = hoverIdx === i && !stateRef.current.revealed[i] ? 0.16 : 0.09;
+        m.position.y += (targetY - m.position.y) * 0.2;
+      }
 
       for (const [idx, anim] of flipAnims.entries()) {
         const mesh = cardMeshes[idx];
@@ -341,21 +447,22 @@ export function CodenamesBoard3D({
         }
         anim.progress = Math.min(1, anim.progress + dt * 3.4);
         const angle = anim.progress * Math.PI;
-        mesh.position.y = 0.08 + Math.sin(angle) * 0.85;
+        mesh.position.y = 0.09 + Math.sin(angle) * 0.85;
         mesh.rotation.x = anim.progress < 0.5 ? angle : angle - Math.PI;
 
         if (!anim.swapped && anim.progress >= 0.5) {
           anim.swapped = true;
-          const mats = mesh.material as THREE.MeshStandardMaterial[];
-          const tex = createRevealedTexture(anim.word, anim.targetKind);
+          const mats = mesh.material as THREE.MeshPhysicalMaterial[];
+          const tex = applyCrispTexture(createRevealedTexture(anim.word, anim.targetKind), renderer);
           mats[2].map?.dispose();
           mats[2].map = tex;
+          mats[2].clearcoat = 0.55;
           mats[2].needsUpdate = true;
           mats[3].map = tex;
           mats[3].needsUpdate = true;
         }
         if (anim.progress >= 1) {
-          mesh.position.y = 0.08;
+          mesh.position.y = 0.09;
           mesh.rotation.x = 0;
           flipAnims.delete(idx);
         }
@@ -393,11 +500,15 @@ export function CodenamesBoard3D({
         <div className="pointer-events-none absolute left-3 top-3 rounded-xl border border-amber-500/35 bg-[#121016]/85 px-3 py-1.5 text-xs font-semibold text-amber-200 backdrop-blur">
           {state.winner
             ? state.winReason
-            : state.clue
-              ? `Clue: "${state.clue.word}" ${state.clue.count} (${state.clue.guessesLeft} guesses left)`
-              : state.mode === 'duet'
-                ? `${state.currentTeam === 'red' ? playerNames[0] : playerNames[1]} gives a clue — Tap cards to guess!`
-                : `${state.currentTeam === 'red' ? 'RED' : 'BLUE'} team's turn — Tap a card to guess!`}
+            : state.suddenDeath
+              ? 'Sudden death! No more clues. One wrong card loses.'
+              : state.clue
+                ? `Clue: ${state.clue.word} ${state.clue.count === UNLIMITED_CLUE ? '∞' : state.clue.count}${
+                    state.mode === 'classic' && state.clue.guessesLeft < 25 ? ` · ${state.clue.guessesLeft} guesses left` : ''
+                  }`
+                : state.mode === 'duet'
+                  ? `${state.currentTeam === 'red' ? playerNames[0] : playerNames[1]}: give a clue`
+                  : `${state.currentTeam === 'red' ? 'RED' : 'BLUE'} spymaster: give a clue`}
         </div>
       </div>
 
@@ -477,10 +588,10 @@ export function CodenamesBoard3D({
         </div>
 
         {/* Clue Entry Form */}
-        {!state.winner && (
+        {!state.winner && !state.clue && !state.suddenDeath && (
           <form onSubmit={handleSubmitClue} className="space-y-2 rounded-2xl border border-[#332E42] bg-[#1C1924] p-3">
             <div className="text-[11px] font-semibold uppercase tracking-wider text-[#A69EB5]">
-              Post Clue (Optional)
+              Give the clue
             </div>
             <div className="flex gap-1.5">
               <input
@@ -496,9 +607,9 @@ export function CodenamesBoard3D({
                 onChange={(e) => setClueCount(Number(e.target.value))}
                 className="rounded-xl border border-[#332E42] bg-[#262232] px-2 py-2 text-xs font-bold text-[#FAF6F0]"
               >
-                {[0, 1, 2, 3, 4, 5, 6].map((n) => (
+                {[1, 2, 3, 4, 5, 6, 7, 8, 9, 0, UNLIMITED_CLUE].map((n) => (
                   <option key={n} value={n}>
-                    {n}
+                    {n === UNLIMITED_CLUE ? '∞' : n}
                   </option>
                 ))}
               </select>
@@ -513,14 +624,20 @@ export function CodenamesBoard3D({
           </form>
         )}
 
+        {notice && (
+          <div role="alert" className="rounded-xl border border-rose-400/40 bg-rose-500/15 px-3 py-2 text-xs text-rose-100">
+            {notice}
+          </div>
+        )}
+
         <button
           type="button"
-          disabled={Boolean(state.winner)}
+          disabled={!canEndCodenamesTurn(state)}
           onClick={handleEndTurn}
           className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#332E42] bg-[#262232] px-3 py-2 text-xs font-semibold text-[#FAF6F0] disabled:opacity-40"
         >
           <SkipForward className="h-3.5 w-3.5" />
-          End Turn / Switch Team
+          {state.suddenDeath ? 'Switch who is guessing' : 'Stop guessing'}
         </button>
 
         {/* Log */}

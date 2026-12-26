@@ -58,6 +58,7 @@ import {
   getRemainingAgents,
   guessCodenamesCard,
   submitCodenamesClue,
+  endCodenamesTurn,
 } from '../games/codenames.js';
 import {
   areCitiesConnected,
@@ -409,5 +410,38 @@ describe('Island Settlers (Catan-style, 2-4 players)', () => {
       expect(getPlayerVP(s, 1)).toBeGreaterThanOrEqual(3);
     }
     expect(computeLongestRoad(s, 1)).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe('Codenames official rules', () => {
+  const clue = (s: ReturnType<typeof createCodenamesState>) => submitCodenamesClue(s, 'ZZZQ', 2);
+
+  it('needs a legal clue before guessing, and a guess before stopping', () => {
+    const s = createCodenamesState('classic', 111);
+    expect(guessCodenamesCard(s, 0)).toBe(s);
+    expect(submitCodenamesClue(s, s.words[0], 1)).toBe(s);
+    expect(submitCodenamesClue(s, 'TWO WORDS', 1)).toBe(s);
+    const given = clue(s);
+    expect(given.clue?.guessesLeft).toBe(3);
+    expect(endCodenamesTurn(given)).toBe(given);
+  });
+
+  it('keeps a Duet bystander open for the other side', () => {
+    const s = createCodenamesState('duet', 222);
+    const i = s.duetKeys![0].findIndex((c, n) => c === 'N' && s.duetKeys![1][n] === 'G');
+    const missed = guessCodenamesCard(clue(s), i);
+    expect(missed.revealed[i]).toBe(false);
+    expect(missed.timerTokens).toBe(8);
+    expect(guessCodenamesCard(clue(missed), i).revealedKind[i]).toBe('green');
+  });
+
+  it('goes to sudden death after the last token, where a miss loses', () => {
+    let s = { ...createCodenamesState('duet', 333), timerTokens: 1 };
+    const neutral = s.duetKeys![0].indexOf('N');
+    s = guessCodenamesCard(clue(s), neutral) as typeof s;
+    expect(s.suddenDeath).toBe(true);
+    expect(s.winner).toBeNull();
+    const miss = guessCodenamesCard(s, s.duetKeys![1].indexOf('N'));
+    expect(miss.winner).toBe('coop_loss');
   });
 });
