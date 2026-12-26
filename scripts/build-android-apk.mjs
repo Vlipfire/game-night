@@ -33,7 +33,7 @@ run(gradleCmd, ['assembleDebug', '--no-daemon'], path.resolve('android'));
 
 const builtApk = path.resolve('android/app/build/outputs/apk/debug/app-debug.apk');
 const outDir = path.resolve('dist-android');
-const destApk = path.join(outDir, 'GameNight-Tablet.apk');
+const destApk = path.join(outDir, 'GameNight-HD-Tablet.apk');
 
 if (!fs.existsSync(builtApk)) {
   console.error('APK output not found at', builtApk);

@@ -224,7 +224,7 @@ export function App() {
             />
             <div>
               <h1 className="text-base font-bold leading-tight tracking-tight text-[#FAF6F0]">
-                Game Night
+                Game Night HD
               </h1>
               <div className="flex items-center gap-1.5 text-[10px] font-medium text-[#A69EB5]">
                 <span
