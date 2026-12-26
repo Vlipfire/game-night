@@ -1,4 +1,4 @@
-import { ArrowLeft, Check, Eye, EyeOff, Shield, Ticket } from 'lucide-react';
+import { ArrowLeft, Eye, EyeOff, Shield, Ticket } from 'lucide-react';
 import { useState } from 'react';
 import {
   decodeCodenamesQrHash,
@@ -8,6 +8,7 @@ import {
   decodeTtrTicketsHash,
   TTR_MAPS,
 } from '@shared/games/ticketToRide';
+import { DestinationTicketCard } from './TabletopCards';
 
 interface QrSecretViewProps {
   hash: string;
@@ -206,31 +207,15 @@ export function QrSecretView({ hash, onExit }: QrSecretViewProps) {
             {ttr.tickets.map((t) => {
               const done = checkedTickets.has(t.id);
               return (
-                <button
+                <DestinationTicketCard
                   key={t.id}
-                  type="button"
+                  fromName={cityName(t.from)}
+                  toName={cityName(t.to)}
+                  points={t.points}
+                  completed={done}
+                  notchBg="#121016"
                   onClick={() => toggleTicket(t.id)}
-                  className={`flex w-full items-center justify-between rounded-2xl border p-4 text-left transition ${
-                    done
-                      ? 'border-emerald-500/40 bg-emerald-500/10'
-                      : 'border-[#332E42] bg-[#1C1924]'
-                  }`}
-                >
-                  <div>
-                    <div className="text-base font-bold text-[#FAF6F0]">
-                      {cityName(t.from)} → {cityName(t.to)}
-                    </div>
-                    <div className="text-xs text-[#A69EB5]">
-                      {done ? 'Marked complete' : 'Tap to check off when connected'}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="rounded-xl bg-amber-500/20 px-2.5 py-1 text-sm font-bold text-amber-300">
-                      +{t.points}
-                    </span>
-                    {done && <Check className="h-5 w-5 text-emerald-400" />}
-                  </div>
-                </button>
+                />
               );
             })}
           </div>

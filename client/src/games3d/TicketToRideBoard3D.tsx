@@ -25,6 +25,7 @@ import {
   type TtrState,
 } from '@shared/games/ticketToRide';
 import { QrCodeModal } from '../components/QrCodeModal';
+import { DestinationTicketCard, TrainCard } from '../components/TabletopCards';
 import type { ArcadeGameResult } from './Connect4Board3D';
 import {
   applyCrispTexture,
@@ -35,6 +36,7 @@ import {
   type OrbitController,
 } from './sceneUtils';
 import { sfx } from './soundFx';
+import { createCartographicMapTexture, getScenicPropsForEdition } from './ttrMapArt';
 
 interface TicketToRideBoard3DProps {
   edition: TtrEdition;
@@ -42,100 +44,6 @@ interface TicketToRideBoard3DProps {
   cameraPreset: CameraPreset;
   onFinish: (result: ArcadeGameResult) => void;
   resetToken: number;
-}
-
-function createVintageMapTexture(edition: TtrEdition, baseHex: string, oceanHex: string): THREE.CanvasTexture {
-  const w = 1024;
-  const h = 640;
-  const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
-  const ctx = c.getContext('2d')!;
-
-  // Sea/outer water wash
-  ctx.fillStyle = oceanHex;
-  ctx.fillRect(0, 0, w, h);
-
-  // Soft parchment continent backdrop
-  const landGrad = ctx.createRadialGradient(w / 2, h / 2, 60, w / 2, h / 2, w * 0.58);
-  landGrad.addColorStop(0, baseHex);
-  landGrad.addColorStop(1, edition === 'nordic' ? '#94a3b8' : edition === 'europe' ? '#9cb38c' : '#bfa67c');
-
-  ctx.fillStyle = landGrad;
-  ctx.beginPath();
-  if (edition === 'usa') {
-    ctx.roundRect(42, 42, w - 84, h - 84, 72);
-  } else if (edition === 'europe') {
-    ctx.ellipse(w * 0.52, h * 0.52, w * 0.45, h * 0.43, -0.05, 0, Math.PI * 2);
-  } else {
-    ctx.ellipse(w * 0.5, h * 0.5, w * 0.43, h * 0.42, 0.1, 0, Math.PI * 2);
-  }
-  ctx.fill();
-
-  // Coastal double line halo
-  ctx.strokeStyle = 'rgba(255,255,255,0.28)';
-  ctx.lineWidth = 10;
-  ctx.stroke();
-
-  // Subtle vintage latitude / longitude gridlines
-  ctx.strokeStyle = 'rgba(60, 44, 28, 0.12)';
-  ctx.lineWidth = 2;
-  for (let gx = 96; gx < w; gx += 96) {
-    ctx.beginPath();
-    ctx.moveTo(gx, 24);
-    ctx.lineTo(gx, h - 24);
-    ctx.stroke();
-  }
-  for (let gy = 80; gy < h; gy += 80) {
-    ctx.beginPath();
-    ctx.moveTo(24, gy);
-    ctx.lineTo(w - 24, gy);
-    ctx.stroke();
-  }
-
-  // Ornate brass-ink double border frame
-  ctx.strokeStyle = '#3b281a';
-  ctx.lineWidth = 12;
-  ctx.strokeRect(14, 14, w - 28, h - 28);
-  ctx.strokeStyle = '#c89c45';
-  ctx.lineWidth = 4;
-  ctx.strokeRect(28, 28, w - 56, h - 56);
-
-  // Subtle compass rose in bottom-left corner
-  const cx = 104;
-  const cy = h - 98;
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.strokeStyle = 'rgba(40,28,16,0.45)';
-  ctx.fillStyle = 'rgba(40,28,16,0.35)';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.arc(0, 0, 34, 0, Math.PI * 2);
-  ctx.stroke();
-  for (let i = 0; i < 4; i++) {
-    ctx.rotate(Math.PI / 2);
-    ctx.beginPath();
-    ctx.moveTo(0, -40);
-    ctx.lineTo(9, 0);
-    ctx.lineTo(-9, 0);
-    ctx.closePath();
-    ctx.fill();
-  }
-  ctx.restore();
-
-  // Vintage edition stamp top-center
-  ctx.fillStyle = 'rgba(40,28,16,0.22)';
-  ctx.font = '900 32px Georgia, serif';
-  ctx.textAlign = 'center';
-  ctx.fillText(
-    edition === 'usa' ? 'UNITED STATES RAILWAY' : edition === 'europe' ? 'CONTINENTAL EUROPE' : 'NORDIC EXPRESS',
-    w / 2,
-    68,
-  );
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
 }
 
 function createTrainCarModel(colorHex: string, segLen: number, isLoco: boolean): THREE.Group {
@@ -190,30 +98,70 @@ function createStationPavilion(colorHex: string): THREE.Group {
 
 function createLabelSprite(text: string, isStar = false): THREE.Sprite {
   const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 64;
+  c.width = 320;
+  c.height = 72;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = isStar ? 'rgba(245,158,11,0.92)' : 'rgba(18,16,22,0.82)';
+  ctx.fillStyle = isStar ? 'rgba(245,158,11,0.96)' : 'rgba(16,13,20,0.88)';
   ctx.beginPath();
-  ctx.roundRect(12, 8, 232, 48, 18);
+  ctx.roundRect(12, 8, 296, 56, 20);
   ctx.fill();
-  ctx.strokeStyle = isStar ? '#fef08a' : 'rgba(255,255,255,0.28)';
-  ctx.lineWidth = 3;
+  ctx.strokeStyle = isStar ? '#fef08a' : 'rgba(245, 226, 178, 0.42)';
+  ctx.lineWidth = 4;
   ctx.stroke();
 
   ctx.fillStyle = isStar ? '#14111a' : '#faf6f0';
-  ctx.font = 'bold 26px sans-serif';
+  ctx.font = '800 30px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(isStar ? `★ ${text}` : text, 128, 33);
+  ctx.fillText(isStar ? `★ ${text}` : text, 160, 37);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
   const sprite = new THREE.Sprite(mat);
-  sprite.scale.set(1.55, 0.38, 1);
+  sprite.scale.set(1.38, 0.31, 1);
   return sprite;
 }
+
+function createFerryBadgeSprite(wilds: number): THREE.Sprite {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 64;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = 'rgba(2,132,199,0.95)';
+  ctx.beginPath();
+  ctx.roundRect(8, 8, 112, 48, 20);
+  ctx.fill();
+  ctx.strokeStyle = '#bae6fd';
+  ctx.lineWidth = 4;
+  ctx.stroke();
+  ctx.fillStyle = '#fff';
+  ctx.font = '900 28px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`⚓ ${wilds}W`, 64, 33);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(0.62, 0.31, 1);
+  return sprite;
+}
+
+// Per-city label nudges so dense hubs (Northeast, Midwest, Alps) never stack
+const CITY_LABEL_OFFSET: Record<string, [number, number]> = {
+  // USA
+  SEA: [0, -0.34], PDX: [-0.28, 0.34], SFO: [-0.36, 0.05], LAX: [-0.3, 0.34],
+  NYC: [0.42, -0.18], BOS: [0.05, -0.36], DC: [0.42, 0.2], OMA: [0.0, -0.36],
+  KCY: [-0.36, 0.28], STL: [0.32, 0.28], CHI: [0.34, -0.26], MSP: [0, -0.34],
+  // Europe
+  LON: [-0.38, -0.24], EDI: [0, -0.35], AMS: [0.05, -0.34], PAR: [-0.34, 0.14],
+  ZRH: [-0.3, 0.22], MUN: [0.32, -0.24], VEN: [-0.26, 0.3], VIE: [0.32, -0.26],
+  BUD: [0.34, 0.26], BER: [0.0, -0.34],
+  // Nordic
+  GOT: [-0.42, 0.0], CPH: [-0.38, 0.28], MAL: [0.4, 0.26], TAM: [0.42, 0.0],
+  HEL: [0.44, 0.0], TAL: [0.36, 0.28],
+};
 
 const COLOR_BADGE: Record<TtrColor, { label: string; bg: string; text: string }> = {
   red: { label: 'Red', bg: 'bg-red-600', text: 'text-white' },
@@ -254,6 +202,8 @@ export function TicketToRideBoard3D({
   const finishedReportedRef = useRef(false);
   const sceneApiRef = useRef<{
     syncMap: (next: TtrState) => void;
+    burstRoute: (routeId: string, colorHex: string) => void;
+    burstCity: (cityId: string, colorHex: string) => void;
   } | null>(null);
 
   stateRef.current = state;
@@ -343,6 +293,7 @@ export function TicketToRideBoard3D({
     const next = claimRoute(stateRef.current, routeId, color);
     if (next !== stateRef.current) {
       sfx.build();
+      sceneApiRef.current?.burstRoute(routeId, players[stateRef.current.currentPlayer].colorHex);
       setState(next);
       setSelectedRouteId(null);
     }
@@ -374,6 +325,7 @@ export function TicketToRideBoard3D({
     const next = buildStation(cur, cityId, validColor);
     if (next !== cur) {
       sfx.build();
+      sceneApiRef.current?.burstCity(cityId, players[cur.currentPlayer].colorHex);
       setState(next);
       setStationMode(false);
     }
@@ -402,11 +354,11 @@ export function TicketToRideBoard3D({
 
     const brassMat = new THREE.MeshStandardMaterial({ color: '#d4a351', metalness: 0.85, roughness: 0.24 });
     const mapTex = applyCrispTexture(
-      createVintageMapTexture(edition, mapDef.boardColor, mapDef.oceanColor),
+      createCartographicMapTexture(edition),
       renderer,
     );
     const edgeMat = new THREE.MeshStandardMaterial({ color: '#3b2416', roughness: 0.6 });
-    const topMapMat = new THREE.MeshStandardMaterial({ map: mapTex, roughness: 0.72 });
+    const topMapMat = new THREE.MeshStandardMaterial({ map: mapTex, roughness: 0.68 });
     const board = new THREE.Mesh(
       new THREE.BoxGeometry(12.6, 0.16, 8.2),
       [edgeMat, edgeMat, topMapMat, edgeMat, edgeMat, edgeMat],
@@ -415,6 +367,60 @@ export function TicketToRideBoard3D({
     board.receiveShadow = true;
     board.castShadow = true;
     scene.add(board);
+
+    // Molded brass corner plates around the map frame
+    const cornerPlateGeo = new THREE.BoxGeometry(0.45, 0.2, 0.45);
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const plate = new THREE.Mesh(cornerPlateGeo, brassMat);
+        plate.position.set(sx * 6.28, 0.06, sz * 4.08);
+        scene.add(plate);
+      }
+    }
+
+    // Scenic 3D relief props (mountains, pines, ocean sailboats) clear of cities & routes
+    const scenicProps = getScenicPropsForEdition(edition, mapDef.cities, mapDef.routes);
+    const mtnMat = new THREE.MeshStandardMaterial({ color: edition === 'nordic' ? '#64748b' : '#57534e', roughness: 0.86 });
+    const snowMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.55 });
+    const trunkMat = new THREE.MeshStandardMaterial({ color: '#5c3a21', roughness: 0.85 });
+    const pineMat = new THREE.MeshStandardMaterial({ color: edition === 'nordic' ? '#1e4d3e' : '#166534', roughness: 0.78 });
+    const hullMat = new THREE.MeshStandardMaterial({ color: '#78350f', roughness: 0.6 });
+    const sailMat = new THREE.MeshStandardMaterial({ color: '#faf6f0', roughness: 0.4, side: THREE.DoubleSide });
+
+    for (const p of scenicProps) {
+      if (p.kind === 'mountain') {
+        const g = new THREE.Group();
+        const peak = new THREE.Mesh(new THREE.ConeGeometry(0.28 * p.scale, 0.5 * p.scale, 5), mtnMat);
+        peak.position.y = 0.25 * p.scale;
+        peak.castShadow = true;
+        const cap = new THREE.Mesh(new THREE.ConeGeometry(0.11 * p.scale, 0.19 * p.scale, 5), snowMat);
+        cap.position.y = 0.41 * p.scale;
+        g.add(peak, cap);
+        g.position.set(p.x, 0.14, p.z);
+        scene.add(g);
+      } else if (p.kind === 'pine') {
+        const g = new THREE.Group();
+        for (const [ox, oz, s] of [[-0.08, -0.05, 0.85], [0.1, 0.06, 0.72]]) {
+          const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.03, 0.12 * s, 6), trunkMat);
+          trunk.position.set(ox, 0.06 * s, oz);
+          const cone = new THREE.Mesh(new THREE.ConeGeometry(0.12 * s, 0.28 * s, 6), pineMat);
+          cone.position.set(ox, 0.22 * s, oz);
+          cone.castShadow = true;
+          g.add(trunk, cone);
+        }
+        g.position.set(p.x, 0.14, p.z);
+        scene.add(g);
+      } else {
+        const g = new THREE.Group();
+        const hull = new THREE.Mesh(new THREE.BoxGeometry(0.22 * p.scale, 0.06, 0.1 * p.scale), hullMat);
+        hull.position.y = 0.03;
+        const sail = new THREE.Mesh(new THREE.ConeGeometry(0.09 * p.scale, 0.24 * p.scale, 3), sailMat);
+        sail.position.set(0.01, 0.18 * p.scale, 0);
+        g.add(hull, sail);
+        g.position.set(p.x, 0.14, p.z);
+        scene.add(g);
+      }
+    }
 
     const sparkles = createSparkleSystem(scene);
     const starFinials: THREE.Mesh[] = [];
@@ -462,8 +468,9 @@ export function TicketToRideBoard3D({
         starFinials.push(star);
       }
 
+      const [lox, loz] = CITY_LABEL_OFFSET[c.id] ?? [0, -0.32];
       const label = createLabelSprite(c.name, c.isStar);
-      label.position.set(c.x, c.isStar ? 0.72 : 0.56, c.z - 0.28);
+      label.position.set(c.x + lox, c.isStar ? 0.68 : 0.54, c.z + loz);
       scene.add(label);
     }
 
@@ -517,18 +524,32 @@ export function TicketToRideBoard3D({
             routesGroup.add(tie);
           }
 
+          // Dark espresso casing base so yellow/white/green tracks pop cleanly off parchment & snow!
+          const casing = new THREE.Mesh(
+            new THREE.BoxGeometry(Math.max(0.22, segLen * 0.91), 0.052, 0.265),
+            new THREE.MeshStandardMaterial({
+              color: canClaim ? '#f59e0b' : '#1c1612',
+              roughness: 0.65,
+              emissive: canClaim ? '#f59e0b' : '#000000',
+              emissiveIntensity: canClaim ? 0.45 : 0,
+            }),
+          );
+          casing.position.set(sx, 0.162, sz);
+          casing.rotation.y = angleY;
+          routesGroup.add(casing);
+
           // Base track slot
           const slotColor = owner !== undefined ? players[owner].colorHex : TTR_COLOR_HEX[r.color];
           const slot = new THREE.Mesh(
-            new THREE.BoxGeometry(Math.max(0.18, segLen * 0.84), 0.06, 0.2),
+            new THREE.BoxGeometry(Math.max(0.18, segLen * 0.8), 0.06, 0.185),
             new THREE.MeshStandardMaterial({
               color: slotColor,
-              roughness: 0.36,
+              roughness: 0.34,
               emissive: canClaim ? '#fef08a' : r.isTunnel ? '#334155' : '#000000',
-              emissiveIntensity: canClaim ? 0.42 : 0.14,
+              emissiveIntensity: canClaim ? 0.24 : 0.08,
             }),
           );
-          slot.position.set(sx, 0.18, sz);
+          slot.position.set(sx, 0.185, sz);
           slot.rotation.y = angleY;
           slot.userData = { routeId: r.id };
           routesGroup.add(slot);
@@ -547,16 +568,9 @@ export function TicketToRideBoard3D({
         if (owner === undefined && r.ferryWilds) {
           const mx = (c1.x + c2.x) / 2 + nx * lateral;
           const mz = (c1.z + c2.z) / 2 + nz * lateral;
-          const ferry = new THREE.Mesh(
-            new THREE.OctahedronGeometry(0.12, 0),
-            new THREE.MeshStandardMaterial({
-              color: '#38bdf8',
-              emissive: '#0284c7',
-              emissiveIntensity: 0.65,
-            }),
-          );
-          ferry.position.set(mx, 0.33, mz);
-          routesGroup.add(ferry);
+          const badge = createFerryBadgeSprite(r.ferryWilds);
+          badge.position.set(mx, 0.46, mz);
+          routesGroup.add(badge);
         } else if (owner === undefined && r.isTunnel) {
           const mx = (c1.x + c2.x) / 2 + nx * lateral;
           const mz = (c1.z + c2.z) / 2 + nz * lateral;
@@ -580,7 +594,21 @@ export function TicketToRideBoard3D({
       }
     };
 
-    sceneApiRef.current = { syncMap };
+    const burstRoute = (routeId: string, colorHex: string) => {
+      const r = mapDef.routes.find((rt) => rt.id === routeId);
+      if (!r) return;
+      const c1 = cityById.get(r.from);
+      const c2 = cityById.get(r.to);
+      if (c1 && c2) {
+        sparkles.burst(new THREE.Vector3((c1.x + c2.x) / 2, 0.42, (c1.z + c2.z) / 2), colorHex, 20);
+      }
+    };
+    const burstCity = (cityId: string, colorHex: string) => {
+      const c = cityById.get(cityId);
+      if (c) sparkles.burst(new THREE.Vector3(c.x, 0.55, c.z), colorHex, 22);
+    };
+
+    sceneApiRef.current = { syncMap, burstRoute, burstCity };
     syncMap(stateRef.current);
 
     const raycaster = new THREE.Raycaster();
@@ -763,21 +791,15 @@ export function TicketToRideBoard3D({
             {state.pendingTickets.map((t) => {
               const checked = selectedTicketIds.has(t.id);
               return (
-                <button
+                <DestinationTicketCard
                   key={t.id}
-                  type="button"
+                  fromName={cityName(t.from)}
+                  toName={cityName(t.to)}
+                  points={t.points}
+                  selected={checked}
+                  compact
                   onClick={() => togglePendingTicket(t.id)}
-                  className={`flex w-full items-center justify-between rounded-xl border px-3 py-2 text-xs transition ${
-                    checked
-                      ? 'border-emerald-400 bg-emerald-500/20 text-emerald-100'
-                      : 'border-[#332E42] bg-[#262232] text-[#E8E0F2]'
-                  }`}
-                >
-                  <span>
-                    {cityName(t.from)} → {cityName(t.to)}
-                  </span>
-                  <span className="font-bold text-amber-300">+{t.points}</span>
-                </button>
+                />
               );
             })}
             <button
@@ -856,18 +878,16 @@ export function TicketToRideBoard3D({
               {state.market.map((card, i) => {
                 const blocked = state.phase === 'draw_second' && card === 'wild';
                 return (
-                  <button
+                  <TrainCard
                     key={`${card}-${i}`}
-                    type="button"
+                    color={card}
                     disabled={blocked}
+                    compact
                     onClick={() => {
                       sfx.hop();
                       setState((s) => drawMarketCard(s, i));
                     }}
-                    className={`rounded-lg py-2 text-[11px] font-bold shadow transition active:scale-95 disabled:opacity-30 ${COLOR_BADGE[card].bg} ${COLOR_BADGE[card].text}`}
-                  >
-                    {COLOR_BADGE[card].label}
-                  </button>
+                  />
                 );
               })}
               <button
@@ -876,9 +896,11 @@ export function TicketToRideBoard3D({
                   sfx.hop();
                   setState((s) => drawDeckCard(s));
                 }}
-                className="flex items-center justify-center gap-1 rounded-lg border border-dashed border-amber-400/50 bg-[#262232] py-2 text-[11px] font-bold text-amber-200"
+                className="relative flex flex-col items-center justify-center overflow-hidden rounded-xl border-2 border-[#d4a351] bg-gradient-to-br from-[#2d1e17] via-[#1c1412] to-[#3a2618] py-1 text-[10px] font-bold text-amber-200 shadow-md transition hover:brightness-110 active:scale-95"
               >
-                <Layers className="h-3 w-3" /> Deck
+                <div className="pointer-events-none absolute inset-[2px] rounded-[8px] border border-[#d4a351]/35" />
+                <Layers className="relative h-4 w-4 text-amber-300" />
+                <span className="relative font-serif text-[9.5px] font-black uppercase tracking-wider">Deck</span>
               </button>
             </div>
             {state.phase === 'turn' && (
@@ -925,39 +947,26 @@ export function TicketToRideBoard3D({
                 </button>
               )}
             </div>
-            <div className="flex flex-wrap gap-1">
+            <div className="grid grid-cols-3 gap-1">
               {TTR_ALL_COLORS.map((c) => {
                 const count = curPlayer.hand[c];
                 if (count === 0) return null;
-                return (
-                  <span
-                    key={c}
-                    className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${COLOR_BADGE[c].bg} ${COLOR_BADGE[c].text}`}
-                  >
-                    {COLOR_BADGE[c].label} {count}
-                  </span>
-                );
+                return <TrainCard key={c} color={c} count={count} compact />;
               })}
             </div>
             {curPlayer.tickets.length > 0 && (
-              <div className="mt-2 space-y-1">
+              <div className="mt-2 space-y-1.5">
                 {curPlayer.tickets.map((t) => {
                   const done = areCitiesConnected(state, curPlayer.index, t.from, t.to);
                   return (
-                    <div
+                    <DestinationTicketCard
                       key={t.id}
-                      className={`flex items-center justify-between rounded-lg px-2 py-1 text-[10px] ${
-                        done ? 'bg-emerald-500/20 text-emerald-200' : 'bg-[#262232] text-[#D7CFE3]'
-                      }`}
-                    >
-                      <span>
-                        {cityName(t.from)} → {cityName(t.to)}
-                      </span>
-                      <span className="font-bold">
-                        {done ? '✓ ' : ''}
-                        {t.points}
-                      </span>
-                    </div>
+                      fromName={cityName(t.from)}
+                      toName={cityName(t.to)}
+                      points={t.points}
+                      completed={done}
+                      compact
+                    />
                   );
                 })}
               </div>

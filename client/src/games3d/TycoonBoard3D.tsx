@@ -46,6 +46,7 @@ import {
   type TycoonOptions,
   type TycoonState,
 } from '@shared/games/propertyTycoon';
+import { ChanceChestBanner, TitleDeedCard } from '../components/TabletopCards';
 import type { ArcadeGameResult } from './Connect4Board3D';
 import {
   applyCrispTexture,
@@ -111,35 +112,25 @@ function createCenterBoardTexture(): THREE.CanvasTexture {
   ctx.lineWidth = 5;
   ctx.strokeRect(42, 42, size - 84, size - 84);
 
-  // Card slot outlines (Chest top-left, Chance bottom-right)
+  // Card slot outlines aligned with 3D Chance & Chest deck stacks
   ctx.save();
-  ctx.translate(290, 290);
+  ctx.translate(296, 296);
   ctx.rotate(-Math.PI / 4);
   ctx.strokeStyle = '#0369a1';
   ctx.lineWidth = 6;
-  ctx.strokeRect(-125, -78, 250, 156);
+  ctx.strokeRect(-126, -80, 252, 160);
   ctx.fillStyle = 'rgba(2,132,199,0.12)';
-  ctx.fillRect(-125, -78, 250, 156);
-  ctx.fillStyle = '#0c4a6e';
-  ctx.font = '800 24px sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('COMMUNITY CHEST', 0, 0);
+  ctx.fillRect(-126, -80, 252, 160);
   ctx.restore();
 
   ctx.save();
-  ctx.translate(734, 734);
+  ctx.translate(728, 728);
   ctx.rotate(-Math.PI / 4);
   ctx.strokeStyle = '#c2410c';
   ctx.lineWidth = 6;
-  ctx.strokeRect(-125, -78, 250, 156);
+  ctx.strokeRect(-126, -80, 252, 160);
   ctx.fillStyle = 'rgba(234,88,12,0.12)';
-  ctx.fillRect(-125, -78, 250, 156);
-  ctx.fillStyle = '#7c2d12';
-  ctx.font = '800 28px sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('CHANCE ?', 0, 0);
+  ctx.fillRect(-126, -80, 252, 160);
   ctx.restore();
 
   // Classic diagonal red title emblem
@@ -441,7 +432,7 @@ export function TycoonBoard3D({
       new THREE.BoxGeometry(1.9, 0.26, 1.2),
       [chestSideMat, chestSideMat, chestTopMat, chestSideMat, chestSideMat, chestSideMat],
     );
-    chestStack.position.set(-2.0, 0.26, -2.0);
+    chestStack.position.set(-1.93, 0.26, -1.93);
     chestStack.rotation.y = Math.PI / 4;
     chestStack.castShadow = true;
     scene.add(chestStack);
@@ -455,7 +446,7 @@ export function TycoonBoard3D({
       new THREE.BoxGeometry(1.9, 0.26, 1.2),
       [chanceSideMat, chanceSideMat, chanceTopMat, chanceSideMat, chanceSideMat, chanceSideMat],
     );
-    chanceStack.position.set(2.0, 0.26, 2.0);
+    chanceStack.position.set(1.93, 0.26, 1.93);
     chanceStack.rotation.y = Math.PI / 4;
     chanceStack.castShadow = true;
     scene.add(chanceStack);
@@ -619,6 +610,14 @@ export function TycoonBoard3D({
     sceneApiRef.current = { syncBuildings, animateMove, resetVisuals };
     syncBuildings(stateRef.current);
 
+    // Subtle glowing gold selection ring around the last tapped / inspected tile
+    const selectFrame = new THREE.Mesh(
+      new THREE.BoxGeometry(CELL + 0.04, 0.04, CELL + 0.04),
+      new THREE.MeshBasicMaterial({ color: '#fde047', transparent: true, opacity: 0.45, depthWrite: false }),
+    );
+    selectFrame.visible = false;
+    scene.add(selectFrame);
+
     const raycaster = new THREE.Raycaster();
     const orbit = attachOrbitController(
       renderer.domElement,
@@ -631,7 +630,13 @@ export function TycoonBoard3D({
           raycaster.setFromCamera(new THREE.Vector2(x, y), camera);
           const hits = raycaster.intersectObjects(tileHitTargets);
           if (hits.length > 0) {
-            setInspectedTile(hits[0].object.userData.tileIndex as number);
+            const tIdx = hits[0].object.userData.tileIndex as number;
+            const pos = tileWorldPos(tIdx, -1, 0.14);
+            selectFrame.position.copy(pos);
+            selectFrame.visible = true;
+            setInspectedTile(tIdx);
+          } else {
+            selectFrame.visible = false;
           }
         },
       },
@@ -769,14 +774,7 @@ export function TycoonBoard3D({
         </div>
 
         {/* Active Card Toast */}
-        {state.activeCard && (
-          <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 p-2 text-xs text-amber-100">
-            <span className="font-bold uppercase text-amber-300">
-              {state.activeCard.deck === 'chance' ? 'Chance: ' : 'Chest: '}
-            </span>
-            {state.activeCard.text}
-          </div>
-        )}
+        {state.activeCard && <ChanceChestBanner card={state.activeCard} />}
 
         {/* Roll Phase */}
         {state.phase === 'roll' && !isBotActor && (
@@ -1032,48 +1030,30 @@ export function TycoonBoard3D({
 
       {/* Title Deed Inspector Modal */}
       {inspectedDef && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-          <div className="w-full max-w-xs rounded-3xl border border-[#332E42] bg-[#1C1924] p-4 shadow-2xl">
-            <div className="mb-2 flex items-start justify-between">
-              <div>
-                {inspectedDef.colorHex && (
-                  <div className="mb-1 h-2.5 w-20 rounded" style={{ backgroundColor: inspectedDef.colorHex }} />
-                )}
-                <h4 className="text-base font-bold text-[#FAF6F0]">{inspectedDef.name}</h4>
-              </div>
-              <button type="button" onClick={() => setInspectedTile(null)} className="rounded p-1 text-[#A69EB5]">
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            {inspectedDef.price && (
-              <div className="space-y-1 text-xs text-[#D7CFE3]">
-                <div>Price: <strong>${inspectedDef.price}</strong> · Mortgage: ${inspectedDef.mortgageValue}</div>
-                {state.properties[inspectedDef.index]?.owner !== null && (
-                  <div>
-                    Owner: <strong className="text-amber-300">{state.players[state.properties[inspectedDef.index].owner!].name}</strong>
-                    {state.properties[inspectedDef.index].mortgaged ? ' (MORTGAGED)' : ''}
-                  </div>
-                )}
-                {inspectedDef.rents && (
-                  <div className="mt-2 rounded-xl bg-[#262232] p-2 text-[11px]">
-                    <div>Base rent: ${inspectedDef.rents[0]} (×2 full set)</div>
-                    <div>1H ${inspectedDef.rents[1]} · 2H ${inspectedDef.rents[2]} · 3H ${inspectedDef.rents[3]}</div>
-                    <div>4H ${inspectedDef.rents[4]} · Hotel ${inspectedDef.rents[5]}</div>
-                    <div className="mt-1 text-[#A69EB5]">House cost: ${inspectedDef.houseCost}</div>
-                  </div>
-                )}
-                {inspectedDef.kind === 'railroad' && (
-                  <div className="rounded-xl bg-[#262232] p-2 text-[11px]">
-                    Rent: 1 RR $25 · 2 RR $50 · 3 RR $100 · 4 RR $200
-                  </div>
-                )}
-                {inspectedDef.kind === 'utility' && (
-                  <div className="rounded-xl bg-[#262232] p-2 text-[11px]">
-                    Rent: 1 Utility 4× dice · 2 Utilities 10× dice
-                  </div>
-                )}
-              </div>
-            )}
+        <div
+          onClick={() => setInspectedTile(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+        >
+          <div onClick={(e) => e.stopPropagation()} className="relative animate-pop-in">
+            <button
+              type="button"
+              onClick={() => setInspectedTile(null)}
+              aria-label="Close deed"
+              className="absolute -right-2 -top-2 z-10 rounded-full border border-[#332E42] bg-[#1C1924] p-1.5 text-[#FAF6F0] shadow-lg"
+            >
+              <X className="h-4 w-4" />
+            </button>
+            <TitleDeedCard
+              def={inspectedDef}
+              ownerName={
+                state.properties[inspectedDef.index]?.owner !== null &&
+                state.properties[inspectedDef.index]?.owner !== undefined
+                  ? state.players[state.properties[inspectedDef.index].owner!].name
+                  : null
+              }
+              mortgaged={state.properties[inspectedDef.index]?.mortgaged}
+              houses={state.properties[inspectedDef.index]?.houses}
+            />
           </div>
         </div>
       )}

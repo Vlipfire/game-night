@@ -23,6 +23,7 @@ import {
   type ResourceType,
   type SettlerState,
 } from '@shared/games/islandSettlers';
+import { SettlersResourceCard } from '../components/TabletopCards';
 import type { ArcadeGameResult } from './Connect4Board3D';
 import {
   applyCrispTexture,
@@ -479,25 +480,37 @@ export function SettlersBoard3D({
         }
       }
 
-      // Sculpted obsidian hooded Robber statue
-      robberMesh = new THREE.Mesh(
+      // Sculpted obsidian hooded Robber statue + crimson warning base ring
+      const robberGroup = new THREE.Group();
+      const body = new THREE.Mesh(
         new THREE.LatheGeometry(
           [
             new THREE.Vector2(0, 0),
-            new THREE.Vector2(0.24, 0),
-            new THREE.Vector2(0.22, 0.08),
-            new THREE.Vector2(0.15, 0.34),
-            new THREE.Vector2(0.18, 0.44),
-            new THREE.Vector2(0.13, 0.62),
-            new THREE.Vector2(0, 0.68),
+            new THREE.Vector2(0.2, 0),
+            new THREE.Vector2(0.18, 0.08),
+            new THREE.Vector2(0.12, 0.32),
+            new THREE.Vector2(0.15, 0.42),
+            new THREE.Vector2(0.11, 0.58),
+            new THREE.Vector2(0, 0.64),
           ],
           18,
         ),
-        new THREE.MeshPhysicalMaterial({ color: '#18181b', roughness: 0.25, metalness: 0.35, clearcoat: 0.6 }),
+        new THREE.MeshPhysicalMaterial({ color: '#18181b', roughness: 0.22, metalness: 0.38, clearcoat: 0.7 }),
       );
-      robberMesh.castShadow = true;
+      body.castShadow = true;
+      const dangerRing = new THREE.Mesh(
+        new THREE.TorusGeometry(0.22, 0.03, 10, 24),
+        new THREE.MeshStandardMaterial({ color: '#ef4444', emissive: '#dc2626', emissiveIntensity: 0.9 }),
+      );
+      dangerRing.rotation.x = Math.PI / 2;
+      dangerRing.position.y = 0.03;
+      robberGroup.add(body, dangerRing);
+      robberMesh = robberGroup as unknown as THREE.Mesh;
       const rHex = next.hexes[next.robberHexId];
-      robberMesh.position.set(rHex.x, 0.38, rHex.z);
+      // Offset slightly on numbered hexes so the number chit remains readable!
+      const rx = rHex.x + (rHex.number !== null ? 0.34 : 0);
+      const rz = rHex.z + (rHex.number !== null ? 0.28 : 0);
+      robberMesh.position.set(rx, 0.36, rz);
       islandGroup.add(robberMesh);
     };
 
@@ -527,7 +540,9 @@ export function SettlersBoard3D({
 
       if (robberMesh) {
         const rh = next.hexes[next.robberHexId];
-        robberMesh.position.set(rh.x, 0.38, rh.z);
+        const rx = rh.x + (rh.number !== null ? 0.34 : 0);
+        const rz = rh.z + (rh.number !== null ? 0.28 : 0);
+        robberMesh.position.set(rx, 0.36, rz);
       }
 
       // Placed Roads
@@ -751,15 +766,9 @@ export function SettlersBoard3D({
           <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#A69EB5]">
             {playerNames[state.currentPlayer]}&apos;s Resources
           </div>
-          <div className="grid grid-cols-5 gap-1">
+          <div className="grid grid-cols-5 gap-1.5">
             {ALL_RESOURCES.map((res) => (
-              <div
-                key={res}
-                className={`flex flex-col items-center rounded-lg border py-1 text-center ${RESOURCE_META[res].pill}`}
-              >
-                <span className="text-xs leading-none">{RESOURCE_META[res].emoji}</span>
-                <span className="mt-0.5 text-sm font-bold leading-none">{hand[res]}</span>
-              </div>
+              <SettlersResourceCard key={res} resource={res} count={hand[res]} />
             ))}
           </div>
         </div>

@@ -28,6 +28,7 @@ import { SettlersBoard3D } from '../games3d/SettlersBoard3D';
 import { isSoundMuted, setSoundMuted } from '../games3d/soundFx';
 import { TicketToRideBoard3D } from '../games3d/TicketToRideBoard3D';
 import { TycoonBoard3D } from '../games3d/TycoonBoard3D';
+import { ArcadeCardArt } from './TabletopCards';
 
 export type ArcadeGameId =
   | 'connect4'
@@ -50,15 +51,6 @@ interface ArcadeMeta {
   hasQr?: boolean;
   rules: string[];
 }
-
-const GAME_EMOJI: Record<string, string> = {
-  tycoon: '🏠',
-  codenames: '🕵️',
-  ttr: '🚂',
-  settlers: '🏝️',
-  connect4: '🔴',
-  chutes: '🎲',
-};
 
 const ARCADE_GAMES: ArcadeMeta[] = [
   {
@@ -281,9 +273,9 @@ export function PlayArcadeView({
             >
               <span
                 aria-hidden
-                className="pointer-events-none absolute -bottom-3 right-3 select-none text-8xl opacity-15 transition group-hover:scale-110 group-hover:opacity-30"
+                className="pointer-events-none absolute -bottom-2 right-1 select-none"
               >
-                {GAME_EMOJI[game.id]}
+                <ArcadeCardArt gameId={game.id} />
               </span>
               <div className="relative">
                 <div className="flex items-center justify-between gap-2">
