@@ -1,7 +1,19 @@
 import * as THREE from 'three';
+import { createCinema, type Cinema } from './cinema';
+import { createPolisher } from './polish';
+import { STUDY_MOODS, buildStudy, createStudyEnvironment } from './study';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import {
+  createBrushedMetalPbr,
+  createFeltPbr,
+  createMarblePbr,
+  createWoodPbr,
+  type PbrTextureSet,
+} from './pbrTextures';
 
 export type CameraPreset = 'classic' | 'top' | 'p1' | 'p2';
+export type StudioTheme = 'walnut' | 'noir' | 'marble' | 'cyber' | 'coastal' | 'volcanic';
 
 export interface CameraTargetSpec {
   theta: number;
@@ -92,16 +104,235 @@ export function createWoodTexture(
   return tex;
 }
 
-export function createTabletopScene(container: HTMLElement): TabletopContext {
+interface StudioPreset {
+  bg: string;
+  fog: string;
+  ringColor: string;
+  ringMetal: number;
+  ringRough: number;
+  ringEmissive?: string;
+  keyColor: string;
+  keyIntensity: number;
+  hemiSky: string;
+  hemiGround: string;
+  hemiIntensity: number;
+  pendantColor: string;
+  pendantIntensity: number;
+  rimColor: string;
+  rimIntensity: number;
+  envIntensity: number;
+  exposure: number;
+  table: (renderer: THREE.WebGLRenderer) => { mat: THREE.MeshStandardMaterial; pbr: PbrTextureSet };
+}
+
+function makeTableMat(
+  pbr: PbrTextureSet,
+  renderer: THREE.WebGLRenderer,
+  roughness: number,
+  metalness: number,
+  bumpScale: number,
+  repX = 4,
+  repY = 4,
+): THREE.MeshStandardMaterial {
+  for (const t of [pbr.map, pbr.bumpMap, pbr.roughnessMap]) {
+    t.repeat.set(repX, repY);
+    t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  }
+  pbr.map.colorSpace = THREE.SRGBColorSpace;
+  return new THREE.MeshStandardMaterial({
+    map: pbr.map,
+    bumpMap: pbr.bumpMap,
+    bumpScale,
+    roughnessMap: pbr.roughnessMap,
+    roughness,
+    metalness,
+  });
+}
+
+const STUDIO_PRESETS: Record<StudioTheme, StudioPreset> = {
+  walnut: {
+    bg: '#120e16',
+    fog: '#120e16',
+    ringColor: '#d4a351',
+    ringMetal: 0.88,
+    ringRough: 0.22,
+    keyColor: '#fff1d6',
+    keyIntensity: 1.85,
+    hemiSky: '#fff4e0',
+    hemiGround: '#2b2438',
+    hemiIntensity: 0.88,
+    pendantColor: '#ffd79a',
+    pendantIntensity: 18,
+    rimColor: '#8ab4f8',
+    rimIntensity: 0.68,
+    envIntensity: 0.78,
+    exposure: 1.15,
+    table: (r) => {
+      const pbr = createWoodPbr('#3d261a', '#1d110b', 0.45, 512);
+      return { mat: makeTableMat(pbr, r, 0.85, 0.08, 0.025, 5, 5), pbr };
+    },
+  },
+  noir: {
+    bg: '#090a0f',
+    fog: '#090a0f',
+    ringColor: '#eab308',
+    ringMetal: 0.94,
+    ringRough: 0.16,
+    keyColor: '#fff6df',
+    keyIntensity: 2.05,
+    hemiSky: '#e2e8f0',
+    hemiGround: '#0f172a',
+    hemiIntensity: 0.62,
+    pendantColor: '#fde68a',
+    pendantIntensity: 20,
+    rimColor: '#94a3b8',
+    rimIntensity: 0.85,
+    envIntensity: 0.88,
+    exposure: 1.18,
+    table: (r) => {
+      const pbr = createMarblePbr('#191b22', '#0b0d12', '#c8a258', 512);
+      return { mat: makeTableMat(pbr, r, 0.55, 0.16, 0.012, 3, 3), pbr };
+    },
+  },
+  marble: {
+    bg: '#1c2028',
+    fog: '#1c2028',
+    ringColor: '#c9937e',
+    ringMetal: 0.9,
+    ringRough: 0.2,
+    keyColor: '#ffffff',
+    keyIntensity: 1.85,
+    hemiSky: '#f8fafc',
+    hemiGround: '#475569',
+    hemiIntensity: 1.05,
+    pendantColor: '#fff7ed',
+    pendantIntensity: 14,
+    rimColor: '#bae6fd',
+    rimIntensity: 0.72,
+    envIntensity: 0.92,
+    exposure: 1.08,
+    table: (r) => {
+      const pbr = createMarblePbr('#e5e0d8', '#78808c', '#b89f6d', 512);
+      return { mat: makeTableMat(pbr, r, 0.45, 0.06, 0.008, 3, 3), pbr };
+    },
+  },
+  cyber: {
+    bg: '#070914',
+    fog: '#070914',
+    ringColor: '#06b6d4',
+    ringMetal: 0.78,
+    ringRough: 0.2,
+    ringEmissive: '#0891b2',
+    keyColor: '#e0f2fe',
+    keyIntensity: 1.65,
+    hemiSky: '#38bdf8',
+    hemiGround: '#1e1b4b',
+    hemiIntensity: 0.7,
+    pendantColor: '#c084fc',
+    pendantIntensity: 16,
+    rimColor: '#ec4899',
+    rimIntensity: 1.05,
+    envIntensity: 0.85,
+    exposure: 1.2,
+    table: (r) => {
+      const pbr = createBrushedMetalPbr('#171e30', '#0a0f1c', 512);
+      return { mat: makeTableMat(pbr, r, 0.58, 0.72, 0.014, 4, 4), pbr };
+    },
+  },
+  coastal: {
+    bg: '#0d1b2a',
+    fog: '#0d1b2a',
+    ringColor: '#d4b47c',
+    ringMetal: 0.82,
+    ringRough: 0.26,
+    keyColor: '#fff8e7',
+    keyIntensity: 1.95,
+    hemiSky: '#bae6fd',
+    hemiGround: '#1e3a5f',
+    hemiIntensity: 0.95,
+    pendantColor: '#ffefd2',
+    pendantIntensity: 16,
+    rimColor: '#38bdf8',
+    rimIntensity: 0.78,
+    envIntensity: 0.86,
+    exposure: 1.15,
+    table: (r) => {
+      const pbr = createWoodPbr('#59402e', '#322116', 0.36, 512);
+      return { mat: makeTableMat(pbr, r, 0.9, 0.05, 0.028, 4, 4), pbr };
+    },
+  },
+  volcanic: {
+    bg: '#160d10',
+    fog: '#160d10',
+    ringColor: '#f97316',
+    ringMetal: 0.7,
+    ringRough: 0.28,
+    ringEmissive: '#9a3412',
+    keyColor: '#ffe4c4',
+    keyIntensity: 1.75,
+    hemiSky: '#fdba74',
+    hemiGround: '#291519',
+    hemiIntensity: 0.74,
+    pendantColor: '#fb923c',
+    pendantIntensity: 18,
+    rimColor: '#60a5fa',
+    rimIntensity: 0.78,
+    envIntensity: 0.8,
+    exposure: 1.18,
+    table: (r) => {
+      const pbr = createFeltPbr('#221b1f', '#140f12', 512);
+      return { mat: makeTableMat(pbr, r, 0.95, 0.08, 0.018, 4, 4), pbr };
+    },
+  },
+};
+
+export function createContactShadowMesh(radius: number, opacity = 0.55): THREE.Mesh {
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  const grad = ctx.createRadialGradient(size / 2, size / 2, size * 0.14, size / 2, size / 2, size * 0.5);
+  grad.addColorStop(0, `rgba(0,0,0,${opacity})`);
+  grad.addColorStop(0.65, `rgba(0,0,0,${opacity * 0.42})`);
+  grad.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(radius * 2, radius * 2),
+    new THREE.MeshBasicMaterial({
+      map: tex,
+      transparent: true,
+      depthWrite: false,
+    }),
+  );
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.y = -0.142;
+  mesh.renderOrder = -1;
+  return mesh;
+}
+
+export function createTabletopScene(
+  container: HTMLElement,
+  studioTheme: StudioTheme = 'walnut',
+  cinematic = true,
+  /** Distance from the centre at which table clutter may start. */
+  clearRadius = 11,
+): TabletopContext {
+  const preset = STUDIO_PRESETS[studioTheme] ?? STUDIO_PRESETS.walnut;
   const width = Math.max(200, container.clientWidth);
   const height = Math.max(200, container.clientHeight);
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color('#110e16');
-  scene.fog = new THREE.Fog('#110e16', 24, 52);
+  scene.background = new THREE.Color(preset.bg);
+  scene.fog = new THREE.Fog(preset.fog, 24, 54);
 
   const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 120);
   camera.position.set(0, 9.5, 11.5);
+  camera.zoom = 0.9; // leave a margin so board edges are not clipped
+  camera.updateProjectionMatrix();
 
   const renderer = new THREE.WebGLRenderer({
     antialias: true,
@@ -112,7 +343,7 @@ export function createTabletopScene(container: HTMLElement): TabletopContext {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.15;
+  renderer.toneMappingExposure = preset.exposure * 0.9; // richer, less washed-out colour
 
   renderer.domElement.style.display = 'block';
   renderer.domElement.style.width = '100%';
@@ -125,19 +356,19 @@ export function createTabletopScene(container: HTMLElement): TabletopContext {
   const roomEnv = new RoomEnvironment();
   const envRT = pmrem.fromScene(roomEnv, 0.04);
   scene.environment = envRT.texture;
-  scene.environmentIntensity = 0.72;
+  scene.environmentIntensity = preset.envIntensity;
 
   // Warm tabletop studio lighting
-  const hemi = new THREE.HemisphereLight('#fff4e0', '#2b2438', 0.85);
+  const hemi = new THREE.HemisphereLight(preset.hemiSky, preset.hemiGround, preset.hemiIntensity);
   scene.add(hemi);
 
-  const keyLight = new THREE.DirectionalLight('#fff1d6', 1.75);
+  const keyLight = new THREE.DirectionalLight(preset.keyColor, preset.keyIntensity);
   keyLight.position.set(8, 16, 9);
   keyLight.castShadow = true;
   keyLight.shadow.mapSize.set(2048, 2048);
   keyLight.shadow.camera.near = 2;
   keyLight.shadow.camera.far = 40;
-  const s = 13;
+  const s = 13.5;
   keyLight.shadow.camera.left = -s;
   keyLight.shadow.camera.right = s;
   keyLight.shadow.camera.top = s;
@@ -146,44 +377,81 @@ export function createTabletopScene(container: HTMLElement): TabletopContext {
   keyLight.shadow.radius = 2.5;
   scene.add(keyLight);
 
-  // Warm overhead pendant lamp glow
-  const pendant = new THREE.PointLight('#ffd79a', 18, 30, 1.35);
+  // Overhead pendant lamp glow
+  const pendant = new THREE.PointLight(preset.pendantColor, preset.pendantIntensity, 32, 1.35);
   pendant.position.set(0, 9.5, 0);
   scene.add(pendant);
 
-  // Cool dusk rim light for silhouette separation
-  const rimLight = new THREE.DirectionalLight('#8ab4f8', 0.65);
+  // Rim light for crisp high-poly silhouette separation
+  const rimLight = new THREE.DirectionalLight(preset.rimColor, preset.rimIntensity);
   rimLight.position.set(-10, 9, -11);
   scene.add(rimLight);
 
-  // Rich planked walnut tabletop + brushed brass rim
-  const woodTex = createWoodTexture('#3b251b', '#1e120c', 512);
-  woodTex.repeat.set(5, 5);
-  applyCrispTexture(woodTex, renderer);
-
-  const tableGeo = new THREE.CylinderGeometry(20, 20, 0.44, 64);
-  const tableMat = new THREE.MeshStandardMaterial({
-    map: woodTex,
-    roughness: 0.58,
-    metalness: 0.1,
-  });
+  // PBR tabletop slab + brushed/emissive inlay ring
+  const { mat: tableMat } = preset.table(renderer);
+  const tableGeo = new THREE.CylinderGeometry(20, 20, 0.44, 72);
   const table = new THREE.Mesh(tableGeo, tableMat);
   table.position.y = -0.37;
   table.receiveShadow = true;
   scene.add(table);
 
-  // Subtle brass inlay ring encircling the play zone
-  const brassRing = new THREE.Mesh(
-    new THREE.TorusGeometry(13.2, 0.055, 12, 96),
-    new THREE.MeshStandardMaterial({
-      color: '#d4a351',
-      metalness: 0.85,
-      roughness: 0.25,
-    }),
-  );
+  // Outer carved torus inlay ring encircling the play zone
+  const ringMat = new THREE.MeshStandardMaterial({
+    color: preset.ringColor,
+    metalness: preset.ringMetal,
+    roughness: preset.ringRough,
+    ...(preset.ringEmissive
+      ? { emissive: preset.ringEmissive, emissiveIntensity: 0.9 }
+      : {}),
+  });
+  const brassRing = new THREE.Mesh(new THREE.TorusGeometry(13.2, 0.06, 16, 112), ringMat);
   brassRing.rotation.x = Math.PI / 2;
   brassRing.position.y = -0.145;
   scene.add(brassRing);
+
+  let cinema: Cinema | null = null;
+  let studyEnv: THREE.WebGLRenderTarget | null = null;
+  if (cinematic) {
+    const mood = STUDY_MOODS[studioTheme] ?? STUDY_MOODS.walnut;
+    scene.fog = null;
+    brassRing.visible = false;
+    studyEnv = createStudyEnvironment(pmrem, mood);
+    scene.environment = studyEnv.texture;
+    scene.environmentIntensity = 0.55;
+
+    // One lamp above and behind the board pools light on the play area; the
+    // rest of the room falls away. Cool window fill keeps the shadows alive.
+    hemi.intensity = 0.16;
+    keyLight.visible = false;
+    pendant.visible = false;
+    const lamp = new THREE.SpotLight(preset.keyColor, 1500, 0, 0.62, 0.75, 2);
+    lamp.position.set(-7.5, 17, -8.5);
+    lamp.castShadow = true;
+    lamp.shadow.mapSize.set(2048, 2048);
+    lamp.shadow.camera.near = 6;
+    lamp.shadow.camera.far = 40;
+    lamp.shadow.bias = -0.0004;
+    lamp.shadow.normalBias = 0.025;
+    lamp.shadow.radius = 4;
+    scene.add(lamp, lamp.target);
+    rimLight.color.set(mood.window);
+    rimLight.position.set(13, 6, -9);
+    rimLight.intensity = 0.7;
+    const fill = new THREE.DirectionalLight('#ffe2c0', 0.85);
+    fill.position.set(4, 10, 12);
+    scene.add(fill);
+
+    const study = buildStudy(scene, mood, table, clearRadius);
+    const polish = createPolisher(scene);
+    cinema = createCinema(renderer, { exposure: 1.22 });
+    const film = cinema;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+    renderer.render = (sc: THREE.Object3D, cam: THREE.Camera) => {
+      polish();
+      study.update(performance.now() / 1000);
+      film.render(sc as THREE.Scene, cam as THREE.PerspectiveCamera);
+    };
+  }
 
   const resizeListeners: Array<() => void> = [];
   const handleResize = () => {
@@ -202,15 +470,31 @@ export function createTabletopScene(container: HTMLElement): TabletopContext {
     ro.disconnect();
     scene.environment = null;
     envRT.dispose();
+    studyEnv?.dispose();
+    cinema?.dispose();
     roomEnv.dispose();
     pmrem.dispose();
+    const disposedTex = new Set<THREE.Texture>();
+    const disposedMat = new Set<THREE.Material>();
+    const disposedGeo = new Set<THREE.BufferGeometry>();
     scene.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
-        obj.geometry?.dispose();
+        if (obj.geometry && !disposedGeo.has(obj.geometry)) {
+          disposedGeo.add(obj.geometry);
+          obj.geometry.dispose();
+        }
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         for (const m of mats) {
-          if (m && 'map' in m && m.map instanceof THREE.Texture) m.map.dispose();
-          m?.dispose();
+          if (!m || disposedMat.has(m)) continue;
+          disposedMat.add(m);
+          for (const key of ['map', 'bumpMap', 'roughnessMap', 'normalMap', 'emissiveMap', 'metalnessMap'] as const) {
+            const val = (m as unknown as Record<string, unknown>)[key];
+            if (val instanceof THREE.Texture && !disposedTex.has(val)) {
+              disposedTex.add(val);
+              val.dispose();
+            }
+          }
+          m.dispose();
         }
       }
     });
@@ -502,23 +786,75 @@ export function createPipFaceTexture(
   return tex;
 }
 
-export function create3DDieMesh(size = 0.62): THREE.Mesh {
-  const geo = new THREE.BoxGeometry(size, size, size);
-  const faceValues = [3, 4, 1, 6, 2, 5];
-  const materials = faceValues.map(
-    (v) =>
-      new THREE.MeshPhysicalMaterial({
-        map: createPipFaceTexture(v),
-        roughness: 0.2,
-        metalness: 0.04,
-        clearcoat: 0.8,
-        clearcoatRoughness: 0.14,
-      }),
-  );
-  const mesh = new THREE.Mesh(geo, materials);
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  return mesh;
+export function create3DDieMesh(size = 0.62): THREE.Group {
+  const group = new THREE.Group();
+  const radius = size * 0.14;
+  const bodyGeo = new RoundedBoxGeometry(size, size, size, 4, radius);
+  const bodyMat = new THREE.MeshPhysicalMaterial({
+    color: '#faf4e8',
+    roughness: 0.16,
+    metalness: 0.04,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.08,
+    sheen: 0.15,
+    sheenColor: new THREE.Color('#fff7e6'),
+  });
+  const body = new THREE.Mesh(bodyGeo, bodyMat);
+  body.castShadow = true;
+  body.receiveShadow = true;
+  group.add(body);
+
+  // Recessed-feel glossy casino pips matching getDieEulerForValue()
+  const pipRadius = size * 0.092;
+  const pipDepth = size * 0.018;
+  const pipGeo = new THREE.CylinderGeometry(pipRadius, pipRadius * 0.85, pipDepth, 20);
+  const darkPipMat = new THREE.MeshPhysicalMaterial({
+    color: '#1b1721',
+    roughness: 0.15,
+    metalness: 0.2,
+    clearcoat: 0.9,
+  });
+  const redPipMat = new THREE.MeshPhysicalMaterial({
+    color: '#b91c1c',
+    roughness: 0.14,
+    metalness: 0.12,
+    clearcoat: 0.95,
+  });
+
+  const o = size * 0.255;
+  const d = size / 2 - pipDepth * 0.2;
+  const patterns: Record<number, Array<[number, number]>> = {
+    1: [[0, 0]],
+    2: [[-o, -o], [o, o]],
+    3: [[-o, -o], [0, 0], [o, o]],
+    4: [[-o, -o], [o, -o], [-o, o], [o, o]],
+    5: [[-o, -o], [o, -o], [0, 0], [-o, o], [o, o]],
+    6: [[-o, -o], [o, -o], [-o, 0], [o, 0], [-o, o], [o, o]],
+  };
+
+  const addFace = (
+    value: number,
+    place: (u: number, v: number) => [number, number, number],
+    rot: [number, number, number],
+  ) => {
+    const mat = value === 1 ? redPipMat : darkPipMat;
+    for (const [u, v] of patterns[value]) {
+      const pip = new THREE.Mesh(pipGeo, mat);
+      const [px, py, pz] = place(u, v);
+      pip.position.set(px, py, pz);
+      pip.rotation.set(rot[0], rot[1], rot[2]);
+      group.add(pip);
+    }
+  };
+
+  addFace(1, (u, v) => [u, d, v], [0, 0, 0]);
+  addFace(6, (u, v) => [u, -d, v], [Math.PI, 0, 0]);
+  addFace(2, (u, v) => [u, v, d], [Math.PI / 2, 0, 0]);
+  addFace(5, (u, v) => [u, v, -d], [-Math.PI / 2, 0, 0]);
+  addFace(3, (u, v) => [d, v, u], [0, 0, -Math.PI / 2]);
+  addFace(4, (u, v) => [-d, v, u], [0, 0, Math.PI / 2]);
+
+  return group;
 }
 
 export function getDieEulerForValue(value: number): THREE.Euler {
@@ -628,6 +964,7 @@ export function createTycoonTileTexture(
   subText?: string,
   isCorner = false,
   kind?: string,
+  paper: [string, string] = isCorner ? ['#fbf6ea', '#e9dcc2'] : ['#fdf9ef', '#efe4cd'],
 ): THREE.CanvasTexture {
   const size = 256;
   const c = document.createElement('canvas');
@@ -637,8 +974,8 @@ export function createTycoonTileTexture(
 
   // Classic cream parchment card gradient
   const grad = ctx.createLinearGradient(0, 0, 0, size);
-  grad.addColorStop(0, isCorner ? '#fbf6ea' : '#fdf9ef');
-  grad.addColorStop(1, isCorner ? '#e9dcc2' : '#efe4cd');
+  grad.addColorStop(0, paper[0]);
+  grad.addColorStop(1, paper[1]);
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
 

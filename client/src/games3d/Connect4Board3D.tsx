@@ -16,7 +16,9 @@ import {
   createTabletopScene,
   type CameraPreset,
   type OrbitController,
+  type StudioTheme,
 } from './sceneUtils';
+import type { Connect4Theme } from './gameThemes';
 import { sfx } from './soundFx';
 
 export interface ArcadeGameResult {
@@ -30,7 +32,15 @@ export interface ArcadeGameResult {
 
 import type { ArcadePlayer } from '@shared/games/players';
 
+const LOOKS: Record<Connect4Theme, { studio: StudioTheme; frame: string; trim: string; wood: string }> = {
+  classic: { studio: 'walnut', frame: '#17378a', trim: '#d4a351', wood: '#452c1e' },
+  walnut: { studio: 'walnut', frame: '#5a3620', trim: '#e0b25c', wood: '#2c1a10' },
+  cyber: { studio: 'cyber', frame: '#141c30', trim: '#22d3ee', wood: '#0d1222' },
+  marble: { studio: 'marble', frame: '#e7e1d8', trim: '#c9937e', wood: '#8d8378' },
+};
+
 interface Connect4Board3DProps {
+  theme?: Connect4Theme;
   players: ArcadePlayer[];
   cameraPreset: CameraPreset;
   onFinish: (result: ArcadeGameResult) => void;
@@ -51,6 +61,7 @@ function rowToY(row: number): number {
 }
 
 export function Connect4Board3D({
+  theme = 'classic',
   players,
   cameraPreset,
   onFinish,
@@ -173,8 +184,16 @@ export function Connect4Board3D({
     const container = containerRef.current;
     if (!container) return;
 
-    const ctx = createTabletopScene(container);
+    const look = LOOKS[theme];
+    const ctx = createTabletopScene(container, look.studio, true, 8.4);
     const { scene, camera, renderer } = ctx;
+    camera.zoom = 0.82; // keep the whole rack in view
+    camera.updateProjectionMatrix();
+
+    // The rack stands upright, so it needs its own light from the front.
+    const front = new THREE.DirectionalLight('#ffe3bd', 2.6);
+    front.position.set(-6, 8, 11);
+    scene.add(front);
 
     // Build vertical Connect 4 frame with sculpted holes using THREE.Shape + holes
     const frameShape = new THREE.Shape();
@@ -214,7 +233,7 @@ export function Connect4Board3D({
     frameGeo.translate(0, 0, -frameDepth / 2);
 
     const frameMat = new THREE.MeshPhysicalMaterial({
-      color: '#17378a',
+      color: look.frame,
       roughness: 0.24,
       metalness: 0.35,
       clearcoat: 0.72,
@@ -228,13 +247,13 @@ export function Connect4Board3D({
     scene.add(frameMesh);
 
     const brassMat = new THREE.MeshStandardMaterial({
-      color: '#d4a351',
+      color: look.trim,
       metalness: 0.85,
       roughness: 0.24,
     });
     // Walnut + brushed brass side pillars & sculpted feet
     const legGeo = new THREE.BoxGeometry(0.46, 1.35, 2.5);
-    const legMat = new THREE.MeshStandardMaterial({ color: '#452c1e', roughness: 0.52 });
+    const legMat = new THREE.MeshStandardMaterial({ color: look.wood, roughness: 0.52 });
     const pillarGeo = new THREE.CylinderGeometry(0.14, 0.14, BOARD_HEIGHT + 0.5, 16);
     for (const side of [-1, 1]) {
       const leg = new THREE.Mesh(legGeo, legMat);

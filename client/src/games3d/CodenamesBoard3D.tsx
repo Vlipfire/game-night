@@ -26,10 +26,19 @@ import {
   createTabletopScene,
   type CameraPreset,
   type OrbitController,
+  type StudioTheme,
 } from './sceneUtils';
+import type { CodenamesTheme } from './gameThemes';
 import { sfx } from './soundFx';
 
+const LOOKS: Record<CodenamesTheme, { studio: StudioTheme; mat: string; stitch: string; rivet: string }> = {
+  dossier: { studio: 'walnut', mat: '#172126', stitch: '#b08d57', rivet: '#d4a351' },
+  noir: { studio: 'noir', mat: '#101118', stitch: '#64748b', rivet: '#cbd5e1' },
+  baize: { studio: 'walnut', mat: '#10533a', stitch: '#e6c77f', rivet: '#d4a351' },
+};
+
 interface CodenamesBoard3DProps {
+  theme?: CodenamesTheme;
   mode: CodenamesMode;
   playerNames: string[];
   cameraPreset: CameraPreset;
@@ -179,6 +188,7 @@ function KeyGridPreview({ words, cells }: { words: string[]; cells: AnyKeyCell[]
 }
 
 export function CodenamesBoard3D({
+  theme = 'dossier',
   mode,
   playerNames,
   cameraPreset,
@@ -309,7 +319,8 @@ export function CodenamesBoard3D({
     const container = containerRef.current;
     if (!container) return;
 
-    const ctx = createTabletopScene(container);
+    const look = LOOKS[theme];
+    const ctx = createTabletopScene(container, look.studio, true, 8.4);
     const { scene, camera, renderer } = ctx;
 
     // Dark espionage leather desk mat with brass corner rivets
@@ -317,19 +328,36 @@ export function CodenamesBoard3D({
     const matD = 5 * (CARD_H + GAP_Z) + 1.0;
     const mat = new THREE.Mesh(
       new THREE.BoxGeometry(matW, 0.14, matD),
-      new THREE.MeshStandardMaterial({ color: '#172126', roughness: 0.72, metalness: 0.12 }),
+      new THREE.MeshStandardMaterial({ color: look.mat, roughness: 0.72, metalness: 0.12 }),
     );
     mat.position.y = -0.05;
     mat.receiveShadow = true;
     scene.add(mat);
 
-    const brassMat = new THREE.MeshStandardMaterial({ color: '#d4a351', metalness: 0.85, roughness: 0.24 });
+    const brassMat = new THREE.MeshStandardMaterial({ color: look.rivet, metalness: 0.85, roughness: 0.24 });
     const rivetGeo = new THREE.CylinderGeometry(0.11, 0.11, 0.06, 16);
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
         const rivet = new THREE.Mesh(rivetGeo, brassMat);
         rivet.position.set(sx * (matW / 2 - 0.28), 0.04, sz * (matD / 2 - 0.28));
         scene.add(rivet);
+      }
+    }
+
+    // Stitched border around the desk mat
+    const stitchMat = new THREE.MeshStandardMaterial({ color: look.stitch, roughness: 0.6 });
+    for (const [n, span, fixed, alongX] of [
+      [34, matW - 0.3, matD / 2 - 0.13, true],
+      [28, matD - 0.3, matW / 2 - 0.13, false],
+    ] as Array<[number, number, number, boolean]>) {
+      const geo = new THREE.BoxGeometry(alongX ? (span / n) * 0.55 : 0.035, 0.012, alongX ? 0.035 : (span / n) * 0.55);
+      for (let i = 0; i < n; i++) {
+        for (const side of [-1, 1]) {
+          const stitch = new THREE.Mesh(geo, stitchMat);
+          const at = -span / 2 + ((i + 0.5) * span) / n;
+          stitch.position.set(alongX ? at : side * fixed, 0.026, alongX ? side * fixed : at);
+          scene.add(stitch);
+        }
       }
     }
 
@@ -341,7 +369,7 @@ export function CodenamesBoard3D({
     const cardMeshes: THREE.Mesh[] = [];
     const flipAnims = new Map<number, { progress: number; targetKind: 'red' | 'blue' | 'green' | 'neutral' | 'assassin'; word: string; swapped: boolean }>();
 
-    const cardGeo = new THREE.BoxGeometry(CARD_W, 0.13, CARD_H);
+    const cardGeo = new THREE.BoxGeometry(CARD_W, 0.075, CARD_H);
 
     const rebuildCards = (next: CodenamesState) => {
       while (cardsGroup.children.length > 0) cardsGroup.remove(cardsGroup.children[0]);
@@ -367,12 +395,14 @@ export function CodenamesBoard3D({
         const sideMat = new THREE.MeshStandardMaterial({ color: '#a89678', roughness: 0.62 });
         const topMat = new THREE.MeshPhysicalMaterial({
           map: topTex,
-          roughness: 0.34,
-          clearcoat: next.revealed[i] ? 0.55 : 0.2,
+          roughness: 0.92,
+          specularIntensity: 0.35, // uncoated card: no glare across the words
+          clearcoat: next.revealed[i] ? 0.15 : 0,
           clearcoatRoughness: 0.22,
         });
         const mesh = new THREE.Mesh(cardGeo, [sideMat, sideMat, topMat, topMat, sideMat, sideMat]);
         mesh.position.set(x, 0.09, z);
+        mesh.rotation.y = Math.sin(i * 7.13) * 0.022; // laid out by hand
         mesh.castShadow = true;
         mesh.receiveShadow = true;
         mesh.userData = { index: i };

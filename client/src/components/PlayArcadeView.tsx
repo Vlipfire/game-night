@@ -1,3 +1,19 @@
+import { SETTLER_EDITIONS, type SettlerEdition } from '@shared/games/islandSettlers';
+import {
+  CHUTES_THEMES,
+  CODENAMES_THEMES,
+  CONNECT4_THEMES,
+  SETTLERS_THEMES,
+  type ChutesTheme,
+  type CodenamesTheme,
+  type Connect4Theme,
+  TTR_THEMES,
+  TYCOON_THEMES,
+  type SettlersTheme,
+  type ThemeOption,
+  type TtrTheme,
+  type TycoonTheme,
+} from '../games3d/gameThemes';
 import {
   ArrowLeft,
   BookOpen,
@@ -50,6 +66,64 @@ interface ArcadeMeta {
   badge: string;
   hasQr?: boolean;
   rules: string[];
+}
+
+function ModeToggle({
+  label,
+  hint,
+  checked,
+  onChange,
+}: {
+  label: string;
+  hint: string;
+  checked: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  return (
+    <label className="flex cursor-pointer items-center justify-between rounded-xl border border-[#332E42] bg-[#262232] px-3 py-2.5 text-xs">
+      <div>
+        <div className="font-semibold text-[#FAF6F0]">{label}</div>
+        <div className="text-[10.5px] text-[#A69EB5]">{hint}</div>
+      </div>
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="h-4 w-4 accent-amber-500" />
+    </label>
+  );
+}
+
+function ThemePicker<T extends string>({
+  options,
+  value,
+  onChange,
+}: {
+  options: ThemeOption<T>[];
+  value: T;
+  onChange: (id: T) => void;
+}) {
+  return (
+    <div>
+      <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#A69EB5]">Theme</div>
+      <div className="grid grid-cols-2 gap-2">
+        {options.map((o) => (
+          <button
+            key={o.id}
+            type="button"
+            aria-pressed={value === o.id}
+            onClick={() => onChange(o.id)}
+            className={`flex items-center gap-2 rounded-xl border px-2.5 py-2 text-left text-xs font-bold text-[#FAF6F0] ${
+              value === o.id ? 'border-amber-400 bg-amber-500/20' : 'border-[#332E42] bg-[#262232]'
+            }`}
+          >
+            <span className="flex shrink-0">
+              {o.swatches.map((c) => (
+                <span key={c} className="-ml-1 h-3.5 w-3.5 rounded-full border border-black/40 first:ml-0" style={{ background: c }} />
+              ))}
+            </span>
+            {o.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 const ARCADE_GAMES: ArcadeMeta[] = [
@@ -112,7 +186,7 @@ const ARCADE_GAMES: ArcadeMeta[] = [
   {
     id: 'settlers',
     title: 'Island Settlers',
-    subtitle: '19-hex Catan-style 3D island with robber, roads, cities & 3:1 trading',
+    subtitle: 'Catan-style 3D islands: seven modes with ships, knights, raids & more',
     time: '20–40 min',
     playersLabel: '2–4 Players',
     minPlayers: 2,
@@ -122,7 +196,10 @@ const ARCADE_GAMES: ArcadeMeta[] = [
     rules: [
       'Snake setup: each player places 2 settlements + 2 roads (2nd grants starting resources).',
       'Roll dice to harvest Wood, Brick, Sheep, Wheat, and Ore. Rolling 7 moves the Robber!',
-      'Build Roads, Settlements (+1 VP), Cities (+2 VP), or trade 3:1. First to 8 VP wins!',
+      'Build Roads, Settlements (+1 VP), Cities (+2 VP), or trade 3:1. First to the target score of your mode wins.',
+      'Open Seas: ships (wood + sheep) cross open water. First settlement on each outer isle is +1 VP.',
+      'Knights & Raiders: train knights (sheep + ore). If knights are fewer than all cities when raiders land, the weakest defender loses a city.',
+      'Great Continent is a bigger map; Quick Match starts you with 2 of each resource.',
     ],
   },
   {
@@ -197,6 +274,15 @@ export function PlayArcadeView({
   const [freeParkingJackpot, setFreeParkingJackpot] = useState(false);
   const [codenamesMode, setCodenamesMode] = useState<CodenamesMode>('duet');
   const [ttrEdition, setTtrEdition] = useState<TtrEdition>('usa');
+  const [connect4Theme, setConnect4Theme] = useState<Connect4Theme>('classic');
+  const [chutesTheme, setChutesTheme] = useState<ChutesTheme>('storybook');
+  const [codenamesTheme, setCodenamesTheme] = useState<CodenamesTheme>('dossier');
+  const [speedDeal, setSpeedDeal] = useState(false);
+  const [shortHaul, setShortHaul] = useState(false);
+  const [ttrTheme, setTtrTheme] = useState<TtrTheme>('atlas');
+  const [tycoonTheme, setTycoonTheme] = useState<TycoonTheme>('classic');
+  const [settlersTheme, setSettlersTheme] = useState<SettlersTheme>('classic');
+  const [settlersEdition, setSettlersEdition] = useState<SettlerEdition>('classic');
 
   const [activePlayers, setActivePlayers] = useState<ArcadePlayer[]>(() =>
     createDefaultPlayers(2, [settings.player1Name, settings.player2Name]),
@@ -259,21 +345,22 @@ export function PlayArcadeView({
             Play Together on Your Tablet
           </h2>
           <p className="mt-1.5 text-sm text-[#C8C0D6]">
-            Official Monopoly rules, Codenames with phone QR secret keys, 3 editions of Ticket to Ride, Catan-style Island Settlers, Connect 4, and Chutes &amp; Ladders.
+            Six 3D table games, each with its own themes: beach, ski, dog park and space boards, three island modes, Codenames with phone QR keys, and more.
           </p>
         </div>
 
         <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-3">
-          {ARCADE_GAMES.map((game) => (
+          {ARCADE_GAMES.map((game, idx) => (
             <button
               key={game.id}
               type="button"
               onClick={() => openSetup(game)}
-              className={`group relative overflow-hidden shadow-lg shadow-black/40 flex flex-col justify-between rounded-3xl border border-[#332E42] bg-gradient-to-br ${game.gradient} p-5 text-left transition hover:border-amber-400/70 active:scale-[0.99]`}
+              style={{ animationDelay: `${idx * 55}ms` }}
+              className={`gn-card min-h-[13.5rem] group relative overflow-hidden shadow-lg shadow-black/40 flex flex-col justify-between rounded-3xl border border-[#332E42] bg-gradient-to-br ${game.gradient} p-5 text-left transition hover:border-amber-400/70 active:scale-[0.99]`}
             >
               <span
                 aria-hidden
-                className="pointer-events-none absolute -bottom-2 right-1 select-none"
+                className="gn-card-art pointer-events-none absolute -bottom-1 right-3 select-none"
               >
                 <ArcadeCardArt gameId={game.id} />
               </span>
@@ -349,6 +436,64 @@ export function PlayArcadeView({
                       </button>
                     </div>
                   </div>
+                )}
+
+                {setupGame.id === 'settlers' && (
+                  <div>
+                    <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#A69EB5]">
+                      Game Mode
+                    </div>
+                    <div className="space-y-1.5">
+                      {Object.values(SETTLER_EDITIONS).map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => setSettlersEdition(m.id)}
+                          className={`flex w-full flex-col rounded-xl border px-3 py-2 text-left ${
+                            settlersEdition === m.id ? 'border-amber-400 bg-amber-500/20' : 'border-[#332E42] bg-[#262232]'
+                          }`}
+                        >
+                          <span className="text-xs font-bold text-[#FAF6F0]">{m.name} · {m.winVp} VP</span>
+                          <span className="text-[10.5px] text-[#C8C0D6]">{m.subtitle}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {setupGame.id === 'connect4' && (
+                  <ThemePicker options={CONNECT4_THEMES} value={connect4Theme} onChange={setConnect4Theme} />
+                )}
+                {setupGame.id === 'chutes' && (
+                  <ThemePicker options={CHUTES_THEMES} value={chutesTheme} onChange={setChutesTheme} />
+                )}
+                {setupGame.id === 'codenames' && (
+                  <ThemePicker options={CODENAMES_THEMES} value={codenamesTheme} onChange={setCodenamesTheme} />
+                )}
+                {setupGame.id === 'tycoon' && (
+                  <ModeToggle
+                    label="Speed Deal"
+                    hint="Everyone starts with 3 random properties"
+                    checked={speedDeal}
+                    onChange={setSpeedDeal}
+                  />
+                )}
+                {setupGame.id === 'ttr' && (
+                  <ModeToggle
+                    label="Short Haul"
+                    hint="Fewer trains each, for a quicker game"
+                    checked={shortHaul}
+                    onChange={setShortHaul}
+                  />
+                )}
+                {setupGame.id === 'settlers' && (
+                  <ThemePicker options={SETTLERS_THEMES} value={settlersTheme} onChange={setSettlersTheme} />
+                )}
+                {setupGame.id === 'tycoon' && (
+                  <ThemePicker options={TYCOON_THEMES} value={tycoonTheme} onChange={setTycoonTheme} />
+                )}
+                {setupGame.id === 'ttr' && (
+                  <ThemePicker options={TTR_THEMES} value={ttrTheme} onChange={setTtrTheme} />
                 )}
 
                 {setupGame.id === 'ttr' && (
@@ -541,6 +686,7 @@ export function PlayArcadeView({
       <div className="relative min-h-0 flex-1">
         {activeGameId === 'connect4' && (
           <Connect4Board3D
+            theme={connect4Theme}
             players={activePlayers}
             cameraPreset={cameraPreset}
             onFinish={setPendingResult}
@@ -549,6 +695,7 @@ export function PlayArcadeView({
         )}
         {activeGameId === 'chutes' && (
           <ChutesBoard3D
+            theme={chutesTheme}
             players={activePlayers}
             cameraPreset={cameraPreset}
             onFinish={setPendingResult}
@@ -557,8 +704,9 @@ export function PlayArcadeView({
         )}
         {activeGameId === 'tycoon' && (
           <TycoonBoard3D
+            theme={tycoonTheme}
             players={activePlayers}
-            options={{ freeParkingJackpot }}
+            options={{ freeParkingJackpot, speedDeal }}
             cameraPreset={cameraPreset}
             onFinish={setPendingResult}
             resetToken={resetToken}
@@ -566,6 +714,8 @@ export function PlayArcadeView({
         )}
         {activeGameId === 'settlers' && (
           <SettlersBoard3D
+            edition={settlersEdition}
+            theme={settlersTheme}
             players={activePlayers}
             cameraPreset={cameraPreset}
             onFinish={setPendingResult}
@@ -574,6 +724,7 @@ export function PlayArcadeView({
         )}
         {activeGameId === 'codenames' && (
           <CodenamesBoard3D
+            theme={codenamesTheme}
             mode={codenamesMode}
             playerNames={[settings.player1Name, settings.player2Name]}
             cameraPreset={cameraPreset}
@@ -584,6 +735,8 @@ export function PlayArcadeView({
         {activeGameId === 'ttr' && (
           <TicketToRideBoard3D
             edition={ttrEdition}
+            night={ttrTheme === 'midnight'}
+            shortHaul={shortHaul}
             players={activePlayers}
             cameraPreset={cameraPreset}
             onFinish={setPendingResult}

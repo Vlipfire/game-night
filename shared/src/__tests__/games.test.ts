@@ -445,3 +445,66 @@ describe('Codenames official rules', () => {
     expect(miss.winner).toBe('coop_loss');
   });
 });
+
+describe('Island Settlers game modes', () => {
+  it('sets each mode up with its terrain and target score', async () => {
+    const { createSettlersState, SETTLER_EDITIONS } = await import('../games/islandSettlers.js');
+    for (const id of ['classic', 'seafarers', 'volcano'] as const) {
+      const s = createSettlersState(makeSeededRng(5), 0, 2, id);
+      expect(s.hexes).toHaveLength(19);
+      expect(s.winVp).toBe(SETTLER_EDITIONS[id].winVp);
+      expect(s.hexes.every((h) => h.terrain === 'desert' || h.number !== null)).toBe(true);
+      expect(s.hexes.filter((h) => h.terrain === 'gold')).toHaveLength(id === 'classic' ? 0 : 2);
+      expect(s.hexes.filter((h) => h.terrain === 'volcano')).toHaveLength(id === 'volcano' ? 1 : 0);
+    }
+  });
+});
+
+describe('Property Tycoon themed boards', () => {
+  it('renames every ownable tile without touching prices', async () => {
+    const { TYCOON_SKINS, skinTiles, skinText } = await import('../games/tycoonSkins.js');
+    const { TYCOON_TILES } = await import('../games/propertyTycoon.js');
+    for (const id of Object.keys(TYCOON_SKINS)) {
+      const tiles = skinTiles(id);
+      const owned = tiles.filter((t) => t.price);
+      expect(owned).toHaveLength(28);
+      expect(new Set(owned.map((t) => t.name)).size).toBe(28);
+      expect(tiles.map((t) => t.price)).toEqual(TYCOON_TILES.map((t) => t.price));
+    }
+    expect(skinText('beach', 'Take a walk on the Boardwalk.')).toBe('Take a walk on the Private Island.');
+    expect(skinText('space', 'Advance to Illinois Ave.')).not.toContain('Illinois');
+    expect(skinText('classic', 'Baltic Ave')).toBe('Baltic Ave');
+  });
+});
+
+describe('Island Settlers expansions', () => {
+  const load = () => import('../games/islandSettlers.js');
+  it('Open Seas keeps setup on the home island and prices ships differently', async () => {
+    const m = await load();
+    const s = m.createSettlersState(makeSeededRng(3), 0, 4, 'voyage');
+    expect(s.hexes).toHaveLength(37);
+    for (const id of Object.keys(m.SETTLER_EDITIONS)) {
+      const all = m.createSettlersState(makeSeededRng(3), 0, 4, id as never).hexes;
+      expect(all.every((h) => typeof h.terrain === 'string')).toBe(true);
+    }
+    const spots = m.getValidSettlementVertices(s, 0);
+    expect(spots.length).toBeGreaterThan(20);
+    for (const id of spots) {
+      expect(s.vertices[id].adjacentHexIds.some((h) => s.hexes[h].terrain !== 'sea')).toBe(true);
+    }
+    const ship = s.edges.find((e) => m.isShipEdge(s, e.id))!;
+    expect(m.getRouteCost(s, ship.id)).toEqual({ wood: 1, sheep: 1 });
+  });
+  it('raiders take a city from an undefended player', async () => {
+    const m = await load();
+    const s = m.createSettlersState(makeSeededRng(3), 0, 2, 'knights');
+    s.vertices[0] = { ...s.vertices[0], owner: 1, building: 'city' };
+    expect(m.resolveRaid(s).vertices[0].building).toBe('settlement');
+    expect(m.resolveRaid({ ...s, knights: [1, 0] }).bonusVp).toEqual([1, 0]);
+  });
+  it('sets up the big and quick modes', async () => {
+    const m = await load();
+    expect(m.createSettlersState(makeSeededRng(1), 0, 2, 'grand').hexes).toHaveLength(37);
+    expect(m.createSettlersState(makeSeededRng(1), 0, 2, 'blitz').resources[0].ore).toBe(2);
+  });
+});
