@@ -460,3 +460,368 @@ export function decodeCodenamesQrHash(hash: string): DecodedCodenamesQr | null {
   }
   return null;
 }
+
+/* ───────────────────── BOT / AI SPYMASTER HELPERS ───────────────────── */
+
+export const CODENAMES_WORD_THEMES: Record<string, string[]> = {
+  APPLE: ['FRUIT', 'FOOD', 'TREE'],
+  ANCHOR: ['OCEAN', 'SHIP', 'METAL'],
+  ANGEL: ['MYTH', 'WING', 'SKY'],
+  ANTARCTICA: ['COLD', 'SNOW', 'PLACE'],
+  ARM: ['BODY', 'LIMB'],
+  ATLANTIS: ['MYTH', 'OCEAN', 'PLACE'],
+  AUSTRALIA: ['PLACE', 'ANIMAL', 'ISLAND'],
+  AZTEC: ['HISTORY', 'GOLD', 'PLACE'],
+  BACK: ['BODY'],
+  BALL: ['GAME', 'SPORT', 'ROUND'],
+  BAND: ['MUSIC', 'GROUP'],
+  BANK: ['MONEY', 'WATER', 'BUILDING'],
+  BAR: ['DRINK', 'METAL', 'PLACE'],
+  BARK: ['TREE', 'DOG', 'NATURE'],
+  BAT: ['ANIMAL', 'SPORT', 'NIGHT'],
+  BATTERY: ['POWER', 'TECH', 'CRIME'],
+  BEACH: ['OCEAN', 'SAND', 'SUMMER'],
+  BEAR: ['ANIMAL', 'FOREST', 'NATURE'],
+  BEAT: ['MUSIC', 'TIME'],
+  BED: ['SLEEP', 'HOME'],
+  BEIJING: ['CITY', 'PLACE', 'ASIA'],
+  BELL: ['SOUND', 'METAL', 'MUSIC'],
+  BELT: ['CLOTHING', 'SPACE', 'LEATHER'],
+  BERLIN: ['CITY', 'PLACE', 'EUROPE'],
+  BERMUDA: ['OCEAN', 'PLACE', 'MYSTERY'],
+  BERRY: ['FRUIT', 'FOOD', 'NATURE'],
+  BILL: ['MONEY', 'PAPER', 'BIRD'],
+  BLOCK: ['SHAPE', 'CITY', 'TOY'],
+  BOARD: ['WOOD', 'GAME'],
+  BOLT: ['METAL', 'TOOL', 'FAST'],
+  BOMB: ['WEAPON', 'FIRE', 'WAR'],
+  BOND: ['SPY', 'MONEY', 'LINK'],
+  BOOM: ['SOUND', 'FIRE', 'SHIP'],
+  BOOT: ['CLOTHING', 'SHOE', 'LEATHER'],
+  BOTTLE: ['GLASS', 'DRINK'],
+  BOW: ['WEAPON', 'SHIP', 'RIBBON'],
+  BOX: ['SHAPE', 'SPORT', 'HOME'],
+  BRIDGE: ['WATER', 'CITY', 'BUILDING'],
+  BRUSH: ['ART', 'TOOL', 'FOREST'],
+  BUCK: ['ANIMAL', 'MONEY', 'NATURE'],
+  BUFFALO: ['ANIMAL', 'CITY', 'NATURE'],
+  BUG: ['INSECT', 'SPY', 'TECH'],
+  BUGLE: ['MUSIC', 'WAR', 'SOUND'],
+  BUTTON: ['CLOTHING', 'TECH', 'ROUND'],
+  CALF: ['ANIMAL', 'BODY', 'FARM'],
+  CANADA: ['PLACE', 'COLD', 'NORTH'],
+  CAP: ['CLOTHING', 'HEAD'],
+  CAPITAL: ['CITY', 'MONEY', 'LAW'],
+  CAR: ['VEHICLE', 'TRAVEL', 'METAL'],
+  CARD: ['GAME', 'PAPER'],
+  CARROT: ['FOOD', 'FARM', 'ORANGE'],
+  CASINO: ['GAME', 'MONEY', 'BUILDING'],
+  CAST: ['FILM', 'ART', 'FISHING'],
+  CAT: ['ANIMAL', 'PET', 'NIGHT'],
+  CELL: ['SCIENCE', 'CRIME', 'TECH'],
+  CENTAUR: ['MYTH', 'HORSE', 'STAR'],
+  CENTER: ['SHAPE', 'SPORT'],
+  CHAIR: ['HOME', 'WOOD'],
+  CHANGE: ['MONEY', 'TIME'],
+  CHARGE: ['POWER', 'WAR', 'LAW'],
+  CHECK: ['MONEY', 'GAME', 'CHESS'],
+  CHEST: ['BODY', 'GOLD', 'WOOD'],
+  CHICK: ['BIRD', 'ANIMAL', 'FARM'],
+  CHINA: ['PLACE', 'ASIA', 'ART'],
+  CHOCOLATE: ['FOOD', 'SWEET'],
+  CHURCH: ['BUILDING', 'FAITH', 'BELL'],
+  CIRCLE: ['SHAPE', 'ROUND'],
+  CLIFF: ['ROCK', 'NATURE', 'HEIGHT'],
+  CLOAK: ['CLOTHING', 'SPY', 'MAGIC'],
+  CLUB: ['WEAPON', 'GAME', 'GROUP'],
+  CODE: ['SPY', 'TECH', 'SECRET'],
+  COLD: ['WINTER', 'SNOW'],
+  COMIC: ['ART', 'BOOK', 'FUNNY'],
+  COMPOUND: ['SCIENCE', 'BUILDING'],
+  CONCERT: ['MUSIC', 'STAGE', 'GROUP'],
+  CONDUCTOR: ['MUSIC', 'TRAIN', 'POWER'],
+  CONTRACT: ['LAW', 'PAPER', 'MONEY'],
+  COOK: ['FOOD', 'HOME', 'FIRE'],
+  COPPER: ['METAL', 'COIN', 'WIRE'],
+  COTTON: ['CLOTHING', 'FARM', 'SOFT'],
+  COURT: ['LAW', 'SPORT', 'ROYAL'],
+  COVER: ['SPY', 'BOOK', 'SECRET'],
+  CRANE: ['BIRD', 'MACHINE', 'BUILDING'],
+  CRASH: ['SOUND', 'TECH', 'CAR'],
+  CRICKET: ['SPORT', 'INSECT', 'GAME'],
+  CROSS: ['SHAPE', 'FAITH'],
+  CROWN: ['ROYAL', 'GOLD', 'HEAD'],
+  CYCLE: ['VEHICLE', 'ROUND', 'TIME'],
+  CZECH: ['PLACE', 'EUROPE'],
+  DANCE: ['MUSIC', 'ART', 'SPORT'],
+  DATE: ['TIME', 'FRUIT', 'LOVE'],
+  DAY: ['TIME', 'SUN', 'LIGHT'],
+  DEATH: ['NIGHT', 'MYTH', 'DARK'],
+  DECK: ['SHIP', 'CARD', 'WOOD'],
+  DEGREE: ['SCHOOL', 'COLD', 'HEAT'],
+  DIAMOND: ['GEM', 'GOLD', 'CARD'],
+  DICE: ['GAME', 'LUCK', 'ROUND'],
+  DINOSAUR: ['ANIMAL', 'HISTORY', 'GIANT'],
+  DISEASE: ['MEDICINE', 'BODY', 'SCIENCE'],
+  DOCTOR: ['MEDICINE', 'SCIENCE', 'HELP'],
+  DOG: ['ANIMAL', 'PET', 'LOYAL'],
+  DRAFT: ['WIND', 'PAPER', 'SPORT'],
+  DRAGON: ['MYTH', 'FIRE', 'WING'],
+  DRESS: ['CLOTHING', 'FASHION'],
+  DRILL: ['TOOL', 'WAR', 'SOUND'],
+  DROP: ['WATER', 'FALL'],
+  DUCK: ['BIRD', 'WATER', 'ANIMAL'],
+  DWARF: ['MYTH', 'SMALL', 'SPACE'],
+  EAGLE: ['BIRD', 'WING', 'SKY'],
+  EGYPT: ['PLACE', 'SAND', 'HISTORY'],
+  EMBASSY: ['BUILDING', 'SPY', 'CITY'],
+  ENGINE: ['MACHINE', 'TRAIN', 'CAR'],
+  ENGLAND: ['PLACE', 'EUROPE', 'ROYAL'],
+  EUROPE: ['PLACE', 'HISTORY', 'TRAVEL'],
+  EYE: ['BODY', 'SIGHT', 'ROUND'],
+  FACE: ['BODY', 'CLOCK', 'CARD'],
+  FAIR: ['GAME', 'JUST', 'LIGHT'],
+  FALL: ['SEASON', 'NATURE', 'DROP'],
+  FAN: ['WIND', 'SPORT', 'COOL'],
+  FENCE: ['WOOD', 'FARM', 'SWORD'],
+  FIELD: ['FARM', 'SPORT', 'NATURE'],
+  FIGHTER: ['WAR', 'FLIGHT', 'SPORT'],
+  FIGURE: ['SHAPE', 'ART', 'NUMBER'],
+  FILE: ['OFFICE', 'TOOL', 'PAPER'],
+  FILM: ['ART', 'CAMERA', 'STAGE'],
+  FIRE: ['HEAT', 'LIGHT', 'ELEMENT'],
+  FISH: ['OCEAN', 'WATER', 'ANIMAL'],
+  FLUTE: ['MUSIC', 'WIND', 'SOUND'],
+  FLY: ['INSECT', 'FLIGHT', 'SKY'],
+  FOOT: ['BODY', 'SPORT', 'LENGTH'],
+  FORCE: ['POWER', 'WAR', 'SCIENCE'],
+  FOREST: ['TREE', 'NATURE', 'WOOD'],
+  FORK: ['FOOD', 'METAL', 'ROAD'],
+  FRANCE: ['PLACE', 'EUROPE', 'ART'],
+  GAME: ['PLAY', 'SPORT', 'FUN'],
+  GAS: ['FUEL', 'SCIENCE', 'AIR'],
+  GENIUS: ['MIND', 'SCIENCE', 'SMART'],
+  GERMANY: ['PLACE', 'EUROPE'],
+  GHOST: ['MYTH', 'NIGHT', 'SCARY'],
+  GIANT: ['MYTH', 'BIG', 'STORY'],
+  GLASS: ['CLEAR', 'DRINK', 'SAND'],
+  GLOVE: ['CLOTHING', 'HAND', 'WINTER'],
+  GOLD: ['METAL', 'MONEY', 'TREASURE'],
+  GRACE: ['ART', 'DANCE', 'FAITH'],
+  GRASS: ['NATURE', 'GREEN', 'FARM'],
+  GREECE: ['PLACE', 'EUROPE', 'MYTH'],
+  GREEN: ['COLOR', 'NATURE', 'MONEY'],
+  GROUND: ['EARTH', 'NATURE'],
+  HAM: ['FOOD', 'FARM', 'MEAT'],
+  HAND: ['BODY', 'CLOCK', 'CARD'],
+  HAWK: ['BIRD', 'WING', 'SKY'],
+  HEAD: ['BODY', 'LEADER'],
+  HEART: ['BODY', 'CARD', 'LOVE'],
+  HELICOPTER: ['FLIGHT', 'VEHICLE', 'SKY'],
+  HIMALAYAS: ['MOUNTAIN', 'SNOW', 'ASIA'],
+  HOLE: ['ROUND', 'EARTH', 'GOLF'],
+  HOLLYWOOD: ['FILM', 'CITY', 'PLACE'],
+  HONEY: ['FOOD', 'SWEET', 'BEE'],
+  HOOD: ['CLOTHING', 'CAR', 'SECRET'],
+  HOOK: ['FISHING', 'METAL', 'PIRATE'],
+  HORN: ['MUSIC', 'ANIMAL', 'SOUND'],
+  HORSE: ['ANIMAL', 'FARM', 'RACE'],
+  HORSESHOE: ['LUCK', 'METAL', 'HORSE'],
+  HOSPITAL: ['MEDICINE', 'BUILDING', 'HELP'],
+  HOTEL: ['BUILDING', 'TRAVEL', 'SLEEP'],
+  ICE: ['COLD', 'WINTER', 'WATER'],
+  INDIA: ['PLACE', 'ASIA', 'SPICE'],
+  IRON: ['METAL', 'TOOL', 'HEAT'],
+  IVORY: ['WHITE', 'ANIMAL', 'PIANO'],
+  JACK: ['CARD', 'TOOL', 'NAME'],
+  JAM: ['FOOD', 'SWEET', 'MUSIC'],
+  JET: ['FLIGHT', 'VEHICLE', 'FAST'],
+  JUPITER: ['SPACE', 'PLANET', 'MYTH'],
+  KANGAROO: ['ANIMAL', 'JUMP', 'AUSTRALIA'],
+  KETCHUP: ['FOOD', 'RED', 'SAUCE'],
+  KEY: ['LOCK', 'METAL', 'SECRET'],
+  KID: ['YOUNG', 'ANIMAL', 'FAMILY'],
+  KING: ['ROYAL', 'CHESS', 'CARD'],
+  KIWI: ['FRUIT', 'BIRD', 'GREEN'],
+  KNIFE: ['WEAPON', 'TOOL', 'METAL'],
+  KNIGHT: ['ROYAL', 'CHESS', 'ARMOR'],
+  LAB: ['SCIENCE', 'BUILDING', 'DOG'],
+  LAP: ['RACE', 'BODY', 'WATER'],
+  LASER: ['LIGHT', 'TECH', 'SCIENCE'],
+  LAWYER: ['LAW', 'OFFICE', 'HELP'],
+  LEAD: ['METAL', 'GUIDE', 'HEAVY'],
+  LEMON: ['FRUIT', 'YELLOW', 'FOOD'],
+  LEPRECHAUN: ['MYTH', 'GREEN', 'GOLD'],
+  LIFE: ['GAME', 'NATURE', 'TIME'],
+  LIGHT: ['SUN', 'HEAT', 'BRIGHT'],
+  LIMOUSINE: ['VEHICLE', 'LUXURY', 'LONG'],
+  LINE: ['SHAPE', 'FISHING', 'QUEUE'],
+  LINK: ['CHAIN', 'METAL', 'TECH'],
+  LION: ['ANIMAL', 'ROYAL', 'WILD'],
+  LITTER: ['CAT', 'TRASH', 'BABY'],
+  'LOCH NESS': ['MYTH', 'WATER', 'MONSTER'],
+  LOCK: ['DOOR', 'METAL', 'SECRET'],
+  LOG: ['WOOD', 'TREE', 'BOOK'],
+  LONDON: ['CITY', 'EUROPE', 'ROYAL'],
+  LUCK: ['GAME', 'FORTUNE', 'GOLD'],
+  MAIL: ['PAPER', 'TRAVEL', 'ARMOR'],
+  MAMMOTH: ['ANIMAL', 'HISTORY', 'COLD'],
+  MAPLE: ['TREE', 'SWEET', 'CANADA'],
+  MARBLE: ['ROCK', 'ART', 'ROUND'],
+  MARCH: ['TIME', 'SPRING', 'WAR'],
+  MASS: ['SCIENCE', 'FAITH', 'HEAVY'],
+  MATCH: ['FIRE', 'SPORT', 'PAIR'],
+  MERCURY: ['SPACE', 'METAL', 'PLANET'],
+  MEXICO: ['PLACE', 'WARM', 'HISTORY'],
+  MICROSCOPE: ['SCIENCE', 'GLASS', 'LAB'],
+  MILLIONAIRE: ['MONEY', 'LUXURY', 'GOLD'],
+  MINE: ['GOLD', 'EARTH', 'EXPLODE'],
+  MINT: ['MONEY', 'PLANT', 'SWEET'],
+  MISSILE: ['WEAPON', 'SPACE', 'FLIGHT'],
+  MODEL: ['ART', 'FASHION', 'SMALL'],
+  MOLE: ['ANIMAL', 'SPY', 'EARTH'],
+  MOON: ['SPACE', 'NIGHT', 'ROUND'],
+  MOSCOW: ['CITY', 'COLD', 'EUROPE'],
+  MOUNT: ['MOUNTAIN', 'HORSE', 'HEIGHT'],
+  MOUSE: ['ANIMAL', 'TECH', 'SMALL'],
+  MOUTH: ['BODY', 'RIVER', 'SOUND'],
+  MUG: ['DRINK', 'HOME', 'CRIME'],
+  NAIL: ['METAL', 'TOOL', 'BODY'],
+  NEEDLE: ['SEW', 'METAL', 'SHARP'],
+};
+
+const SAFE_FALLBACK_CLUES = [
+  'ALPHA', 'DELTA', 'SIGMA', 'OMEGA', 'ORBIT', 'ATLAS', 'CIPHER', 'PRISM', 'EMBER', 'COMPASS',
+];
+
+function getActiveGiverKey(state: CodenamesState): AnyKeyCell[] | null {
+  if (state.mode === 'classic') return state.classicKey;
+  if (!state.duetKeys) return null;
+  return state.duetKeys[state.currentTeam === 'red' ? 0 : 1];
+}
+
+function getTargetCell(state: CodenamesState): AnyKeyCell {
+  if (state.mode === 'duet') return 'G';
+  return state.currentTeam === 'red' ? 'R' : 'B';
+}
+
+export function generateCodenamesBotClue(
+  state: CodenamesState,
+  rng: () => number = Math.random,
+): { word: string; count: number } {
+  const key = getActiveGiverKey(state);
+  const targetCell = getTargetCell(state);
+  const giverIdx = state.currentTeam === 'red' ? 0 : 1;
+
+  if (!key) return { word: 'ALPHA', count: 1 };
+
+  const targetWords: string[] = [];
+  const dangerWords: string[] = [];
+  const assassinWords: string[] = [];
+
+  for (let i = 0; i < 25; i++) {
+    if (state.revealed[i]) continue;
+    const cell = key[i];
+    if (cell === targetCell) {
+      if (state.mode === 'duet' && state.neutralMarks[giverIdx][i]) continue;
+      targetWords.push(state.words[i]);
+    } else if (cell === 'X') {
+      assassinWords.push(state.words[i]);
+    } else {
+      dangerWords.push(state.words[i]);
+    }
+  }
+
+  const themeStats = new Map<string, { targets: number; danger: number; assassin: number }>();
+  const ensure = (t: string) => {
+    let s = themeStats.get(t);
+    if (!s) {
+      s = { targets: 0, danger: 0, assassin: 0 };
+      themeStats.set(t, s);
+    }
+    return s;
+  };
+
+  for (const w of targetWords) {
+    for (const t of CODENAMES_WORD_THEMES[w] ?? []) ensure(t).targets += 1;
+  }
+  for (const w of dangerWords) {
+    for (const t of CODENAMES_WORD_THEMES[w] ?? []) ensure(t).danger += 1;
+  }
+  for (const w of assassinWords) {
+    for (const t of CODENAMES_WORD_THEMES[w] ?? []) ensure(t).assassin += 1;
+  }
+
+  let bestClue: { word: string; count: number; score: number } | null = null;
+  for (const [theme, st] of themeStats.entries()) {
+    if (st.targets === 0 || st.assassin > 0) continue;
+    if (codenamesClueProblem(state, theme) !== null) continue;
+    const score = st.targets * 3.5 - st.danger * 1.4 + rng() * 0.4;
+    const count = Math.min(3, st.targets);
+    if (!bestClue || score > bestClue.score) {
+      bestClue = { word: theme, count, score };
+    }
+  }
+
+  if (bestClue) return { word: bestClue.word, count: bestClue.count };
+
+  const safe = SAFE_FALLBACK_CLUES.find((w) => codenamesClueProblem(state, w) === null) ?? 'DELTA';
+  return { word: safe, count: 1 };
+}
+
+export function chooseCodenamesBotGuess(
+  state: CodenamesState,
+  rng: () => number = Math.random,
+): number | 'stop' {
+  if (state.winner !== null) return 'stop';
+  const candidates: number[] = [];
+  for (let i = 0; i < 25; i++) {
+    if (canGuessCodenamesCard(state, i)) candidates.push(i);
+  }
+  if (candidates.length === 0) return 'stop';
+
+  // Stop after hitting the clue's stated count (unless unlimited or sudden death)
+  if (
+    !state.suddenDeath &&
+    state.clue &&
+    state.clue.count > 0 &&
+    state.clue.count !== UNLIMITED_CLUE &&
+    state.guessesThisTurn >= state.clue.count &&
+    canEndCodenamesTurn(state)
+  ) {
+    return 'stop';
+  }
+
+  const clueUpper = (state.clue?.word ?? '').trim().toUpperCase();
+  const key = getActiveGiverKey(state);
+  const targetCell = getTargetCell(state);
+  const guesserIdx: 0 | 1 | null =
+    state.mode === 'duet' ? (state.currentTeam === 'red' ? 1 : 0) : null;
+  const guesserKey = guesserIdx !== null && state.duetKeys ? state.duetKeys[guesserIdx] : null;
+
+  let bestIdx = candidates[0];
+  let bestScore = -999;
+  for (const i of candidates) {
+    const word = state.words[i];
+    const themes = CODENAMES_WORD_THEMES[word] ?? [];
+    let score = rng() * 0.8;
+    if (clueUpper && themes.includes(clueUpper)) {
+      score += 10;
+    }
+    // Bot partner avoids cells that are definitely assassins on its own visible Duet key
+    if (guesserKey && guesserKey[i] === 'X') score -= 8;
+    // Slight competence bias toward valid target cards so solo play stays fun
+    if (key && key[i] === targetCell) score += state.suddenDeath ? 7 : 3.2;
+    else if (key && key[i] === 'X') score -= 6;
+    if (score > bestScore) {
+      bestScore = score;
+      bestIdx = i;
+    }
+  }
+
+  // If no card looks strong and we already satisfied the required guess, stop safely
+  if (!state.suddenDeath && bestScore < 2.2 && canEndCodenamesTurn(state)) {
+    return 'stop';
+  }
+  return bestIdx;
+}

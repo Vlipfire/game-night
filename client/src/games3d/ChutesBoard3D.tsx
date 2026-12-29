@@ -21,12 +21,21 @@ import {
   getDieEulerForValue,
   type CameraPreset,
   type OrbitController,
+  type StudioTheme,
 } from './sceneUtils';
+import type { ChutesTheme } from './gameThemes';
 import { sfx } from './soundFx';
 
 import type { ArcadePlayer } from '@shared/games/players';
 
+const LOOKS: Record<ChutesTheme, { studio: StudioTheme; frame: string; cells: string[]; rail: string; rung: string }> = {
+  storybook: { studio: 'walnut', frame: '#422416', cells: ['#ffe8a3', '#bfe3ff', '#ffd0c2', '#d3f0b8'], rail: '#c47a27', rung: '#eab308' },
+  forest: { studio: 'walnut', frame: '#1b3b2b', cells: ['#cfe8a9', '#a9d8b8', '#eadfae', '#bcd98a'], rail: '#7a4a22', rung: '#b9813f' },
+  candy: { studio: 'coastal', frame: '#c65b8c', cells: ['#ffd1e8', '#d6f0ff', '#fff0b8', '#e3d4ff'], rail: '#ff7ab6', rung: '#ffffff' },
+};
+
 interface ChutesBoard3DProps {
+  theme?: ChutesTheme;
   players: ArcadePlayer[];
   cameraPreset: CameraPreset;
   onFinish: (result: ArcadeGameResult) => void;
@@ -101,6 +110,7 @@ function buildPawn(colorHex: string): THREE.Group {
 }
 
 export function ChutesBoard3D({
+  theme = 'storybook',
   players,
   cameraPreset,
   onFinish,
@@ -196,13 +206,14 @@ export function ChutesBoard3D({
     const container = containerRef.current;
     if (!container) return;
 
-    const ctx = createTabletopScene(container);
+    const look = LOOKS[theme];
+    const ctx = createTabletopScene(container, look.studio, false);
     const { scene, camera, renderer } = ctx;
 
     // Rich mitered mahogany board frame + brushed brass corner brackets
     const boardBase = new THREE.Mesh(
       new THREE.BoxGeometry(BOARD_SPAN + 0.72, 0.3, BOARD_SPAN + 0.72),
-      new THREE.MeshStandardMaterial({ color: '#422416', roughness: 0.52, metalness: 0.08 }),
+      new THREE.MeshStandardMaterial({ color: look.frame, roughness: 0.52, metalness: 0.08 }),
     );
     boardBase.position.y = -0.02;
     boardBase.castShadow = true;
@@ -226,7 +237,6 @@ export function ChutesBoard3D({
     const tileGeo = new THREE.BoxGeometry(TILE_SIZE - 0.035, 0.06, TILE_SIZE - 0.035);
     for (let sq = 1; sq <= 100; sq++) {
       const { row, col } = squareToGridCoords(sq);
-      const isAlt = (row + col) % 2 === 0;
       const badge =
         sq === 100
           ? 'finish'
@@ -240,13 +250,11 @@ export function ChutesBoard3D({
           ? '#dcfce7'
           : badge === 'chute'
             ? '#ffe4e6'
-            : isAlt
-              ? '#fbf4e6'
-              : '#e8d7ba';
+            : look.cells[(col + (row % 2) * 2 + Math.floor(row / 2)) % look.cells.length];
       const tex = applyCrispTexture(createNumberTileTexture(sq, bg, '#272019', badge), renderer);
       const tile = new THREE.Mesh(
         tileGeo,
-        new THREE.MeshStandardMaterial({ map: tex, roughness: 0.48 }),
+        new THREE.MeshStandardMaterial({ map: tex, color: '#d9d4cb', roughness: 0.6 }),
       );
       tile.position.copy(squareCenterWorld(sq, 0.13));
       tile.receiveShadow = true;
@@ -254,8 +262,8 @@ export function ChutesBoard3D({
     }
 
     // 3D Varnished Oak Ladders with rounded end-caps
-    const railMat = new THREE.MeshPhysicalMaterial({ color: '#c47a27', roughness: 0.32, clearcoat: 0.55 });
-    const rungMat = new THREE.MeshStandardMaterial({ color: '#eab308', roughness: 0.34, metalness: 0.12 });
+    const railMat = new THREE.MeshPhysicalMaterial({ color: look.rail, roughness: 0.32, clearcoat: 0.55 });
+    const rungMat = new THREE.MeshStandardMaterial({ color: look.rung, roughness: 0.34, metalness: 0.12 });
     const capGeo = new THREE.SphereGeometry(0.055, 10, 8);
     for (const [startStr, endSq] of Object.entries(LADDERS)) {
       const startSq = Number(startStr);

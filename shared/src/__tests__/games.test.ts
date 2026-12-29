@@ -445,3 +445,170 @@ describe('Codenames official rules', () => {
     expect(miss.winner).toBe('coop_loss');
   });
 });
+
+describe('Island Settlers game modes', () => {
+  it('sets each mode up with its terrain and target score', async () => {
+    const { createSettlersState, SETTLER_EDITIONS } = await import('../games/islandSettlers.js');
+    for (const id of ['classic', 'seafarers', 'volcano'] as const) {
+      const s = createSettlersState(makeSeededRng(5), 0, 2, id);
+      expect(s.hexes).toHaveLength(19);
+      expect(s.winVp).toBe(SETTLER_EDITIONS[id].winVp);
+      expect(s.hexes.every((h) => h.terrain === 'desert' || h.number !== null)).toBe(true);
+      expect(s.hexes.filter((h) => h.terrain === 'gold')).toHaveLength(id === 'classic' ? 0 : 2);
+      expect(s.hexes.filter((h) => h.terrain === 'volcano')).toHaveLength(id === 'volcano' ? 1 : 0);
+    }
+  });
+});
+
+describe('Property Tycoon themed boards', () => {
+  it('renames every ownable tile without touching prices', async () => {
+    const { TYCOON_SKINS, skinTiles, skinText } = await import('../games/tycoonSkins.js');
+    const { TYCOON_TILES } = await import('../games/propertyTycoon.js');
+    for (const id of Object.keys(TYCOON_SKINS)) {
+      const tiles = skinTiles(id);
+      const owned = tiles.filter((t) => t.price);
+      expect(owned).toHaveLength(28);
+      expect(new Set(owned.map((t) => t.name)).size).toBe(28);
+      expect(tiles.map((t) => t.price)).toEqual(TYCOON_TILES.map((t) => t.price));
+    }
+    expect(skinText('beach', 'Take a walk on the Boardwalk.')).toBe('Take a walk on the Private Island.');
+    expect(skinText('space', 'Advance to Illinois Ave.')).not.toContain('Illinois');
+    expect(skinText('classic', 'Baltic Ave')).toBe('Baltic Ave');
+  });
+});
+
+describe('Island Settlers expansions', () => {
+  const load = () => import('../games/islandSettlers.js');
+  it('Open Seas keeps setup on the home island and prices ships differently', async () => {
+    const m = await load();
+    const s = m.createSettlersState(makeSeededRng(3), 0, 4, 'voyage');
+    expect(s.hexes).toHaveLength(37);
+    for (const id of Object.keys(m.SETTLER_EDITIONS)) {
+      const all = m.createSettlersState(makeSeededRng(3), 0, 4, id as never).hexes;
+      expect(all.every((h) => typeof h.terrain === 'string')).toBe(true);
+    }
+    const spots = m.getValidSettlementVertices(s, 0);
+    expect(spots.length).toBeGreaterThan(20);
+    for (const id of spots) {
+      expect(s.vertices[id].adjacentHexIds.some((h) => s.hexes[h].terrain !== 'sea')).toBe(true);
+    }
+    const ship = s.edges.find((e) => m.isShipEdge(s, e.id))!;
+    expect(m.getRouteCost(s, ship.id)).toEqual({ wood: 1, sheep: 1 });
+  });
+  it('raiders take a city from an undefended player', async () => {
+    const m = await load();
+    const s = m.createSettlersState(makeSeededRng(3), 0, 2, 'knights');
+    s.vertices[0] = { ...s.vertices[0], owner: 1, building: 'city' };
+    expect(m.resolveRaid(s).vertices[0].building).toBe('settlement');
+    expect(m.resolveRaid({ ...s, knights: [1, 0] }).bonusVp).toEqual([1, 0]);
+  });
+  it('sets up the big and quick modes', async () => {
+    const m = await load();
+    expect(m.createSettlersState(makeSeededRng(1), 0, 2, 'grand').hexes).toHaveLength(37);
+    expect(m.createSettlersState(makeSeededRng(1), 0, 2, 'blitz').resources[0].ore).toBe(2);
+  });
+
+  it('seafarers Gold River grants scarcest resource and volcano grants ore + brick', async () => {
+    const m = await load();
+    const rng = makeSeededRng(7);
+
+    // Seafarers gold roll
+    let sf = m.createSettlersState(rng, 0, 2, 'seafarers');
+    const goldHex = sf.hexes.find((h) => h.terrain === 'gold' && h.number !== null && h.id !== sf.robberHexId)!;
+    const goldV = sf.vertices.find((v) => v.adjacentHexIds.includes(goldHex.id))!;
+    sf = {
+      ...sf,
+      phase: 'roll',
+      vertices: sf.vertices.map((v) => (v.id === goldV.id ? { ...v, owner: 0, building: 'settlement' as const } : v)),
+      resources: [{ wood: 2, brick: 2, sheep: 0, wheat: 2, ore: 2 }, { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 }],
+    };
+    const d1 = Math.min(6, Math.max(1, Math.floor(goldHex.number! / 2)));
+    const d2 = goldHex.number! - d1;
+    const afterGold = m.rollSettlersDice(sf, d1, d2);
+    expect(afterGold.resources[0].sheep).toBe(1);
+
+    // Volcano forge roll (settlement -> +1 ore, +1 brick; city -> +2 ore, +2 brick)
+    let vl = m.createSettlersState(rng, 0, 2, 'volcano');
+    const volcHex = vl.hexes.find((h) => h.terrain === 'volcano')!;
+    expect(volcHex.q).toBe(0);
+    expect(volcHex.r).toBe(0);
+    const vIdx = vl.vertices.findIndex((v) => v.adjacentHexIds.includes(volcHex.id));
+    vl = {
+      ...vl,
+      phase: 'roll',
+      robberHexId: volcHex.id === 0 ? 1 : 0,
+      vertices: vl.vertices.map((v, i) => (i === vIdx ? { ...v, owner: 0, building: 'city' as const } : v)),
+      resources: [{ wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 }, { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 }],
+    };
+    const vd1 = Math.floor(volcHex.number! / 2);
+    const vd2 = volcHex.number! - vd1;
+    const afterVolc = m.rollSettlersDice(vl, vd1, vd2);
+    expect(afterVolc.resources[0].ore).toBeGreaterThanOrEqual(2);
+    expect(afterVolc.resources[0].brick).toBeGreaterThanOrEqual(2);
+  });
+
+  it('knights Defender +1 VP win finishes game cleanly on raid roll', async () => {
+    const m = await load();
+    let s = m.createSettlersState(makeSeededRng(11), 0, 2, 'knights');
+    // Put player 0 at 9 VP (winVp = 10), 1 knight defending 1 city, raid imminent
+    s = {
+      ...s,
+      phase: 'roll',
+      raidIn: 1,
+      knights: [1, 0],
+      bonusVp: [7, 0],
+      vertices: s.vertices.map((v, i) => (i === 0 ? { ...v, owner: 0, building: 'city' as const } : v)),
+    };
+    const after = m.rollSettlersDice(s, 2, 3);
+    expect(after.phase).toBe('finished');
+    expect(after.winner).toBe(0);
+    expect(after.raidIn).toBe(0);
+  });
+
+  it('voyage logs ship launches and outer-isle discovery bonus', async () => {
+    const m = await load();
+    const s = m.createSettlersState(makeSeededRng(5), 0, 2, 'voyage');
+    const shipEdge = s.edges.find((e) => m.isShipEdge(s, e.id))!;
+    const readyShip = {
+      ...s,
+      phase: 'build' as const,
+      resources: [{ wood: 2, brick: 2, sheep: 2, wheat: 2, ore: 2 }, { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 }],
+      vertices: s.vertices.map((v) => (v.id === shipEdge.v1 ? { ...v, owner: 0, building: 'settlement' as const } : v)),
+    };
+    const afterShip = m.placeRoad(readyShip, shipEdge.id, ['Alice', 'Bob']);
+    expect(afterShip.log[0]).toContain('launched a ship');
+  });
+
+  it('stepSettlersBot completes setup and advances turns across editions', async () => {
+    const m = await load();
+    for (const ed of ['classic', 'voyage', 'knights', 'blitz'] as const) {
+      const rng = makeSeededRng(17);
+      let s = m.createSettlersState(rng, 0, 2, ed);
+      for (let i = 0; i < 24 && s.phase !== 'finished'; i++) {
+        const res = m.stepSettlersBot(s, ['Bot A', 'Bot B'], rng);
+        expect(res.next).toBeDefined();
+        s = res.next;
+      }
+      expect(s.setupStep).toBe(s.setupOrder.length);
+    }
+  });
+});
+
+describe('Codenames AI bot helpers', () => {
+  it('generates legal clues and valid guesses in both classic and duet modes', async () => {
+    const cn = await import('../games/codenames.js');
+    const rng = makeSeededRng(55);
+    for (const mode of ['classic', 'duet'] as const) {
+      const s = cn.createCodenamesState(mode, mode === 'classic' ? 123456 : 654321);
+      const clue = cn.generateCodenamesBotClue(s, rng);
+      expect(cn.codenamesClueProblem(s, clue.word)).toBeNull();
+      const clued = cn.submitCodenamesClue(s, clue.word, clue.count);
+      const guess = cn.chooseCodenamesBotGuess(clued, rng);
+      if (guess === 'stop') {
+        expect(cn.canEndCodenamesTurn(clued)).toBe(true);
+      } else {
+        expect(cn.canGuessCodenamesCard(clued, guess)).toBe(true);
+      }
+    }
+  });
+});

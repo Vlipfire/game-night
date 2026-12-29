@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { TtrCityDef, TtrEdition, TtrRouteDef } from '@shared/games/ticketToRide';
+import type { TtrEdition } from '@shared/games/ticketToRide';
 
 const MAP_W = 2048;
 const MAP_H = 1280;
@@ -27,12 +27,106 @@ function traceSmoothPoly(ctx: CanvasRenderingContext2D, pts: Array<[number, numb
   if (close) ctx.closePath();
 }
 
+/** [world x, world z, radius in px, colour, forest] */
+type Region = [number, number, number, string, boolean?];
+
+const REGIONS: Record<TtrEdition, Region[]> = {
+  usa: [
+    [-4.9, -2.3, 300, '#3f7d46', true], // Pacific Northwest
+    [-4.8, 0.2, 260, '#c9a13f'], // California
+    [-3.2, 1.2, 420, '#c8743a'], // Desert Southwest
+    [-2.4, -1.2, 360, '#8d6a4a'], // Rockies
+    [-0.4, -0.6, 440, '#d2b04c'], // Great Plains
+    [0.2, 2.3, 330, '#b98a3e'], // Texas
+    [1.6, -2.2, 330, '#4f8f4a', true], // North woods
+    [3.7, -0.3, 380, '#4a8a3f', true], // Appalachia
+    [3.2, 2.4, 330, '#5f9e55'], // South East
+    [5.1, -2.2, 250, '#46804a', true], // New England
+  ],
+  europe: [
+    [-4.3, 2.1, 340, '#c9963d'], // Iberia
+    [-2.4, 0.3, 320, '#6a9e4c'], // France
+    [-4.3, -2.2, 260, '#3f8a4c', true], // Isles
+    [0.4, -1.0, 360, '#4d8244', true], // Central forests
+    [-0.3, 0.7, 250, '#8d7458'], // Alps
+    [0.6, 2.3, 250, '#b3993f'], // Italy
+    [2.7, 1.4, 320, '#b07c42'], // Balkans
+    [4.6, -1.5, 440, '#73994a', true], // Eastern plain
+    [1.3, -3.3, 300, '#3f7a55', true], // Scandinavia
+    [5.3, 2.2, 260, '#c58a45'], // Anatolia
+  ],
+  nordic: [
+    [-4.7, -2.0, 220, '#7d8fa3'], // Iceland
+    [-1.8, -0.7, 420, '#5d7890'], // Fjell
+    [0.6, 0.6, 340, '#3f7060', true],
+    [3.8, -0.6, 440, '#3d6b57', true], // Finnish forest
+    [0.4, -2.8, 320, '#8ea6bd'], // Arctic
+    [-0.5, 3.1, 220, '#6f9a5a'],
+    [4.1, 3.1, 260, '#5f8a63', true],
+  ],
+};
+
+/** Regional colour and forests, clipped to the coastline, so the land reads as a map. */
+function paintTerrain(
+  ctx: CanvasRenderingContext2D,
+  polys: Array<Array<[number, number]>>,
+  regions: Region[],
+  night: boolean,
+) {
+  ctx.save();
+  ctx.beginPath();
+  for (const poly of polys) {
+    const px = poly.map(([x, z]) => toPx(x, z));
+    px.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.closePath();
+  }
+  ctx.clip();
+
+  for (const [wx, wz, radius, color] of regions) {
+    const [x, y] = toPx(wx, wz);
+    const g = ctx.createRadialGradient(x, y, 0, x, y, radius);
+    g.addColorStop(0, `${color}d0`);
+    g.addColorStop(0.55, `${color}80`);
+    g.addColorStop(1, `${color}00`);
+    ctx.fillStyle = g;
+    ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+  }
+
+  let seed = 7;
+  const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
+  for (const [wx, wz, radius, , forest] of regions) {
+    if (!forest) continue;
+    const [x, y] = toPx(wx, wz);
+    ctx.fillStyle = 'rgba(28, 66, 40, 0.5)';
+    for (let i = 0; i < 90; i++) {
+      const a = rnd() * Math.PI * 2;
+      const d = Math.sqrt(rnd()) * radius * 0.65;
+      const tx = x + Math.cos(a) * d;
+      const ty = y + Math.sin(a) * d;
+      ctx.beginPath();
+      ctx.moveTo(tx, ty - 11);
+      ctx.lineTo(tx + 7, ty + 6);
+      ctx.lineTo(tx - 7, ty + 6);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  if (night) {
+    ctx.fillStyle = 'rgba(20, 28, 62, 0.4)';
+    ctx.fillRect(0, 0, MAP_W, MAP_H);
+  }
+  ctx.restore();
+}
+
 function drawLandmass(
   ctx: CanvasRenderingContext2D,
   polys: Array<Array<[number, number]>>,
   landFill: string | CanvasGradient,
   shallowColor: string,
   coastInk: string,
+  regions: Region[] = [],
+  night = false,
 ) {
   // Shallow coastal shelf glow (3 concentric soft passes)
   for (const [lw, alpha] of [
@@ -65,6 +159,8 @@ function drawLandmass(
     ctx.fill();
   }
   ctx.restore();
+
+  paintTerrain(ctx, polys, regions, night);
 
   // Crisp vintage sepia coastline ink
   ctx.save();
@@ -246,7 +342,55 @@ function drawCartouche(ctx: CanvasRenderingContext2D, title: string, subtitle: s
   ctx.restore();
 }
 
-export function createCartographicMapTexture(edition: TtrEdition): THREE.CanvasTexture {
+export const MAP_SIZE = { w: WORLD_W, d: WORLD_D };
+
+/** Wooded areas as [x, z, radius, dense]. */
+export const FORESTS = Object.fromEntries(
+  Object.entries(REGIONS).map(([ed, list]) => [
+    ed,
+    list.map(([x, z, r, , dense]) => [x, z, (r / MAP_W) * WORLD_W * 0.72, Boolean(dense)] as [number, number, number, boolean]),
+  ]),
+) as Record<TtrEdition, Array<[number, number, number, boolean]>>;
+
+/** Land coverage sampled from the same coastline as the artwork. */
+export interface LandMask {
+  data: Uint8ClampedArray;
+  w: number;
+  h: number;
+  /** Glossy sea, matte land. */
+  roughness: THREE.CanvasTexture;
+}
+
+function createLandMask(polys: Array<Array<[number, number]>>): LandMask {
+  const k = 0.25;
+  const c = document.createElement('canvas');
+  c.width = MAP_W * k;
+  c.height = MAP_H * k;
+  const ctx = c.getContext('2d', { willReadFrequently: true })!;
+  ctx.fillStyle = '#6a6a6a';
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.scale(k, k);
+  ctx.fillStyle = '#f2f2f2';
+  for (const p of polys) {
+    traceSmoothPoly(ctx, p, true);
+    ctx.fill();
+  }
+  // Soft edge, so the coast slopes instead of stepping
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 0.2;
+  for (const [x, y] of [[2, 0], [-2, 0], [0, 2], [0, -2], [1, 1], [-1, -1]]) ctx.drawImage(c, x, y);
+  return { data: ctx.getImageData(0, 0, c.width, c.height).data, w: c.width, h: c.height, roughness: new THREE.CanvasTexture(c) };
+}
+
+/** 0 at sea, 1 on land. */
+export function sampleLand(mask: LandMask, x: number, z: number): number {
+  const u = Math.max(0, Math.min(mask.w - 1, Math.floor((x / WORLD_W + 0.5) * mask.w)));
+  const v = Math.max(0, Math.min(mask.h - 1, Math.floor((z / WORLD_D + 0.5) * mask.h)));
+  return Math.max(0, Math.min(1, (mask.data[(v * mask.w + u) * 4] - 106) / 136));
+}
+
+export function createCartographicMapTexture(edition: TtrEdition, night = false): { texture: THREE.CanvasTexture; mask: LandMask } {
+  let land: Array<Array<[number, number]>> = [];
   const c = document.createElement('canvas');
   c.width = MAP_W;
   c.height = MAP_H;
@@ -269,6 +413,10 @@ export function createCartographicMapTexture(edition: TtrEdition): THREE.CanvasT
   }
   ctx.fillStyle = seaGrad;
   ctx.fillRect(0, 0, MAP_W, MAP_H);
+  if (night) {
+    ctx.fillStyle = 'rgba(4, 8, 24, 0.55)';
+    ctx.fillRect(0, 0, MAP_W, MAP_H);
+  }
   drawOceanWaves(ctx);
 
   // Subtle latitude/longitude gridlines over water
@@ -303,7 +451,8 @@ export function createCartographicMapTexture(edition: TtrEdition): THREE.CanvasT
       [-1.0, 3.05], [-1.7, 3.1], [-2.95, 2.7], [-4.1, 2.45], [-4.75, 1.75],
       [-5.45, 0.8], [-5.6, -0.5], [-5.55, -1.8],
     ];
-    drawLandmass(ctx, [usaPoly], landGrad, '#4ea3c7', '#5a432b');
+    land = [usaPoly];
+    drawLandmass(ctx, land, landGrad, '#4ea3c7', '#5a432b', REGIONS.usa, night);
 
     // Great Lakes cutouts
     ctx.save();
@@ -395,7 +544,8 @@ export function createCartographicMapTexture(edition: TtrEdition): THREE.CanvasT
       [-0.1, 3.15], [0.4, 3.1], [0.32, 3.45], [-0.15, 3.4],
     ];
 
-    drawLandmass(ctx, [continentPoly, ukPoly, irelandPoly, scandiPoly, anatoliaPoly, sicilyPoly], landGrad, '#58a8c7', '#4a3d2a');
+    land = [continentPoly, ukPoly, irelandPoly, scandiPoly, anatoliaPoly, sicilyPoly];
+    drawLandmass(ctx, land, landGrad, '#58a8c7', '#4a3d2a', REGIONS.europe, night);
 
     // Danube & Rhine rivers
     drawRiver(ctx, [[-1.7, -1.2], [-1.0, -0.35], [-0.6, 0.3]], '#327ca8', 7);
@@ -454,7 +604,8 @@ export function createCartographicMapTexture(edition: TtrEdition): THREE.CanvasT
       [3.05, 2.5], [5.15, 2.45], [5.25, 3.75], [2.95, 3.7],
     ];
 
-    drawLandmass(ctx, [scandiPoly, icelandPoly, denmarkPoly, estoniaPoly], landGrad, '#67b5d4', '#334e68');
+    land = [scandiPoly, icelandPoly, denmarkPoly, estoniaPoly];
+    drawLandmass(ctx, land, landGrad, '#67b5d4', '#334e68', REGIONS.nordic, night);
 
     // Finnish inland lakes
     ctx.save();
@@ -496,80 +647,5 @@ export function createCartographicMapTexture(edition: TtrEdition): THREE.CanvasT
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-export interface ScenicProp {
-  kind: 'mountain' | 'pine' | 'boat';
-  x: number;
-  z: number;
-  scale: number;
-}
-
-function distToSegment(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
-  const dx = bx - ax;
-  const dz = bz - az;
-  const lenSq = dx * dx + dz * dz;
-  if (lenSq < 0.0001) return Math.hypot(px - ax, pz - az);
-  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / lenSq));
-  return Math.hypot(px - (ax + t * dx), pz - (az + t * dz));
-}
-
-export function getScenicPropsForEdition(
-  edition: TtrEdition,
-  cities: TtrCityDef[],
-  routes: TtrRouteDef[],
-): ScenicProp[] {
-  const cityById = new Map(cities.map((c) => [c.id, c]));
-  const raw: ScenicProp[] =
-    edition === 'usa'
-      ? [
-          { kind: 'mountain', x: -3.6, z: -1.5, scale: 1.0 },
-          { kind: 'mountain', x: -3.1, z: 0.9, scale: 0.85 },
-          { kind: 'mountain', x: -1.9, z: -1.1, scale: 0.95 },
-          { kind: 'mountain', x: -1.5, z: 1.35, scale: 0.8 },
-          { kind: 'pine', x: -4.1, z: -2.4, scale: 0.9 },
-          { kind: 'pine', x: 2.8, z: -0.9, scale: 0.85 },
-          { kind: 'pine', x: 3.7, z: 0.4, scale: 0.8 },
-          { kind: 'pine', x: 4.5, z: -2.0, scale: 0.78 },
-          { kind: 'boat', x: -5.85, z: 1.6, scale: 0.95 },
-          { kind: 'boat', x: 5.5, z: 1.5, scale: 0.9 },
-          { kind: 'boat', x: 3.0, z: 3.45, scale: 0.85 },
-        ]
-      : edition === 'europe'
-        ? [
-            { kind: 'mountain', x: -0.1, z: -0.05, scale: 0.9 },
-            { kind: 'mountain', x: -3.45, z: 1.65, scale: 0.85 },
-            { kind: 'mountain', x: 3.55, z: 0.95, scale: 0.8 },
-            { kind: 'pine', x: 1.6, z: -1.1, scale: 0.8 },
-            { kind: 'pine', x: 3.8, z: -1.2, scale: 0.88 },
-            { kind: 'pine', x: 3.9, z: -2.6, scale: 0.82 },
-            { kind: 'boat', x: -5.2, z: -0.2, scale: 0.92 },
-            { kind: 'boat', x: -1.6, z: 2.95, scale: 0.88 },
-            { kind: 'boat', x: 1.6, z: 2.75, scale: 0.85 },
-          ]
-        : [
-            { kind: 'mountain', x: -1.0, z: -1.9, scale: 0.95 },
-            { kind: 'mountain', x: -2.3, z: -0.8, scale: 0.88 },
-            { kind: 'mountain', x: 0.9, z: -1.8, scale: 0.85 },
-            { kind: 'pine', x: 2.3, z: 0.1, scale: 0.82 },
-            { kind: 'pine', x: 4.1, z: -0.6, scale: 0.88 },
-            { kind: 'pine', x: 0.3, z: 0.2, scale: 0.78 },
-            { kind: 'boat', x: -4.2, z: -0.2, scale: 0.95 },
-            { kind: 'boat', x: -3.2, z: 2.3, scale: 0.9 },
-            { kind: 'boat', x: 2.4, z: 2.6, scale: 0.88 },
-          ];
-
-  // Filter out any prop sitting too close to a city or route track
-  return raw.filter((p) => {
-    for (const c of cities) {
-      if (Math.hypot(p.x - c.x, p.z - c.z) < 0.62) return false;
-    }
-    for (const r of routes) {
-      const a = cityById.get(r.from);
-      const b = cityById.get(r.to);
-      if (a && b && distToSegment(p.x, p.z, a.x, a.z, b.x, b.z) < 0.36) return false;
-    }
-    return true;
-  });
+  return { texture: tex, mask: createLandMask(land) };
 }

@@ -86,6 +86,8 @@ export interface TycoonDebtState {
 
 export interface TycoonOptions {
   freeParkingJackpot: boolean; // default false (official Monopoly rules)
+  /** Speed Deal: everyone starts with three random properties. */
+  speedDeal?: boolean;
 }
 
 export type TycoonPhase =
@@ -434,13 +436,18 @@ export function createTycoonState(
     }
   }
 
+  if (options.speedDeal) {
+    const pool = shuffle(Object.keys(properties), rng).map(Number);
+    for (let i = 0; i < count * 3; i++) properties[pool[i]] = { ...properties[pool[i]], owner: i % count };
+  }
+
   return {
     playerCount: count,
     players,
     properties,
     currentPlayer: 0,
     phase: 'roll',
-    options: { freeParkingJackpot: Boolean(options.freeParkingJackpot) },
+    options: { freeParkingJackpot: Boolean(options.freeParkingJackpot), speedDeal: Boolean(options.speedDeal) },
     bankHouses: BANK_MAX_HOUSES,
     bankHotels: BANK_MAX_HOTELS,
     chanceDeck: shuffle(CHANCE_CARDS.map((c) => c.id), rng),

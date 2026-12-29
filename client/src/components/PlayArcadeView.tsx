@@ -1,3 +1,19 @@
+import { SETTLER_EDITIONS, type SettlerEdition } from '@shared/games/islandSettlers';
+import {
+  CHUTES_THEMES,
+  CODENAMES_THEMES,
+  CONNECT4_THEMES,
+  SETTLERS_THEMES,
+  type ChutesTheme,
+  type CodenamesTheme,
+  type Connect4Theme,
+  TTR_THEMES,
+  TYCOON_THEMES,
+  type SettlersTheme,
+  type ThemeOption,
+  type TtrTheme,
+  type TycoonTheme,
+} from '../games3d/gameThemes';
 import {
   ArrowLeft,
   BookOpen,
@@ -15,20 +31,45 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { useState } from 'react';
+import { Suspense, lazy, useEffect, useState, type ReactNode } from 'react';
 import type { CodenamesMode } from '@shared/games/codenames';
 import { createDefaultPlayers, PLAYER_PALETTE, type ArcadePlayer } from '@shared/games/players';
 import { TTR_MAPS, type TtrEdition } from '@shared/games/ticketToRide';
 import type { PlayerSettings } from '@shared/types';
-import { ChutesBoard3D } from '../games3d/ChutesBoard3D';
-import { CodenamesBoard3D } from '../games3d/CodenamesBoard3D';
-import { Connect4Board3D, type ArcadeGameResult } from '../games3d/Connect4Board3D';
+import type { ArcadeGameResult } from '../games3d/Connect4Board3D';
+import { getDynamicRulebook } from '../games3d/rulebook';
 import type { CameraPreset } from '../games3d/sceneUtils';
-import { SettlersBoard3D } from '../games3d/SettlersBoard3D';
+import type { TokenId } from '../games3d/tycoonTokens';
 import { isSoundMuted, setSoundMuted } from '../games3d/soundFx';
-import { TicketToRideBoard3D } from '../games3d/TicketToRideBoard3D';
-import { TycoonBoard3D } from '../games3d/TycoonBoard3D';
 import { ArcadeCardArt } from './TabletopCards';
+
+const BOARDS = {
+  Chutes: () => import('../games3d/ChutesBoard3D'),
+  Codenames: () => import('../games3d/CodenamesBoard3D'),
+  Connect4: () => import('../games3d/Connect4Board3D'),
+  Settlers: () => import('../games3d/SettlersBoard3D'),
+  TicketToRide: () => import('../games3d/TicketToRideBoard3D'),
+  Tycoon: () => import('../games3d/TycoonBoard3D'),
+};
+const ChutesBoard3D = lazy(() => BOARDS.Chutes().then((m) => ({ default: m.ChutesBoard3D })));
+const CodenamesBoard3D = lazy(() => BOARDS.Codenames().then((m) => ({ default: m.CodenamesBoard3D })));
+const Connect4Board3D = lazy(() => BOARDS.Connect4().then((m) => ({ default: m.Connect4Board3D })));
+const SettlersBoard3D = lazy(() => BOARDS.Settlers().then((m) => ({ default: m.SettlersBoard3D })));
+const TicketToRideBoard3D = lazy(() => BOARDS.TicketToRide().then((m) => ({ default: m.TicketToRideBoard3D })));
+const TycoonBoard3D = lazy(() => BOARDS.Tycoon().then((m) => ({ default: m.TycoonBoard3D })));
+
+const TokenPicker = lazy(() => import('./TokenPicker'));
+
+/** Lets the loading screen paint before a board starts its heavy setup. */
+function Arena({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const t = window.setTimeout(() => setOpen(true), 50);
+    return () => window.clearTimeout(t);
+  }, []);
+  const cover = <div className="gn-cover">Setting the table…</div>;
+  return open ? <Suspense fallback={cover}>{children}</Suspense> : cover;
+}
 
 export type ArcadeGameId =
   | 'connect4'
@@ -52,107 +93,149 @@ interface ArcadeMeta {
   rules: string[];
 }
 
+function ModeToggle({
+  label,
+  hint,
+  checked,
+  onChange,
+}: {
+  label: string;
+  hint: string;
+  checked: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  return (
+    <label className="flex cursor-pointer items-center justify-between rounded-xl border border-[#4a3520] bg-[#2a1d14] px-3 py-2.5 text-xs">
+      <div>
+        <div className="font-semibold text-[#F5EBD6]">{label}</div>
+        <div className="text-[10.5px] text-[#b8a386]">{hint}</div>
+      </div>
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="h-4 w-4 accent-[#e2a53e]" />
+    </label>
+  );
+}
+
+function ThemePicker<T extends string>({
+  options,
+  value,
+  onChange,
+}: {
+  options: ThemeOption<T>[];
+  value: T;
+  onChange: (id: T) => void;
+}) {
+  return (
+    <div>
+      <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#b8a386]">Theme</div>
+      <div className="grid grid-cols-2 gap-2">
+        {options.map((o) => (
+          <button
+            key={o.id}
+            type="button"
+            aria-pressed={value === o.id}
+            onClick={() => onChange(o.id)}
+            className={`flex items-center gap-2 rounded-xl border px-2.5 py-2 text-left text-xs font-bold text-[#F5EBD6] transition ${
+              value === o.id ? 'border-[#e2a53e] bg-amber-500/20' : 'border-[#4a3520] bg-[#2a1d14] hover:border-[#6e4f2f]'
+            }`}
+          >
+            <span className="flex shrink-0">
+              {o.swatches.map((c) => (
+                <span key={c} className="-ml-1 h-3.5 w-3.5 rounded-full border border-black/40 first:ml-0" style={{ background: c }} />
+              ))}
+            </span>
+            {o.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 const ARCADE_GAMES: ArcadeMeta[] = [
   {
     id: 'tycoon',
     title: 'Property Tycoon',
-    subtitle: 'Full official 40-tile Monopoly rules, auctions, mortgages, trading & CPU bots',
+    subtitle: 'Full official 40-tile Monopoly rules, themed editions, auctions, trading & automatons',
     time: '25–60 min',
     playersLabel: '2–4 Players',
     minPlayers: 2,
     maxPlayers: 4,
-    gradient: 'from-amber-900/65 via-orange-900/45 to-[#1C1924]',
-    badge: 'Official Monopoly Rules',
+    gradient: 'from-[#5a2f16] via-[#341c11] to-[#1a110b]',
+    badge: 'Vol. I · Official Rules',
     rules: [
       '40-tile classic board: 8 color sets, 4 Railroads ($25/$50/$100/$200), 2 Utilities (4×/10× dice).',
-      'Passing on an unowned property starts an open Auction! Mortgaged deeds earn $0 rent.',
-      'Debt lets you sell houses (50%) and mortgage deeds before declaring bankruptcy.',
-      'Official Free Parking pays $0 (optional Jackpot toggle in Setup). Tap any 3D tile for its Title Deed.',
     ],
   },
   {
     id: 'codenames',
     title: 'Codenames',
-    subtitle: '3D flipping 5×5 word grid + QR Code secret Spymaster & Duet keys for phones',
+    subtitle: '3D flipping 5×5 cipher grid, QR phone keys, plus solo AI Spymaster & Partner bots',
     time: '10–20 min',
-    playersLabel: '2+ Players',
+    playersLabel: '2+ / Bot',
     minPlayers: 2,
     maxPlayers: 2,
-    gradient: 'from-rose-900/60 via-indigo-900/45 to-[#1C1924]',
-    badge: 'QR Secret Keys',
+    gradient: 'from-[#5a1c28] via-[#33131b] to-[#190e11]',
+    badge: 'Vol. II · QR Secret Keys',
     hasQr: true,
     rules: [
-      'Clue: one word and a number. It cannot be, contain, or be part of a word still on the table. Enter it before anyone taps.',
-      'Classic: the starting team has 9 agents, the other 8. You must guess at least once, and may guess up to the number plus one. A 0 or unlimited clue has no cap.',
-      'Classic: your own agent lets you keep going. A bystander or the other team’s agent ends your turn. The assassin loses the game at once.',
-      'Duet: find 15 agents together. Each player scans their own QR key; guesses are checked against the clue giver’s key.',
-      'Duet: guess as many as you like while you hit green. Every turn costs 1 of 9 timer tokens, and you guess at least once before stopping.',
-      'Duet: a bystander only counts against that giver’s side. The other player can still guess the card.',
-      'Duet: when the last token is spent, sudden death begins: no more clues, and any card that is not green loses.',
+      'Dynamic rulebook loads Classic or Duet rules automatically.',
     ],
   },
   {
     id: 'ttr',
     title: 'Ticket to Ride',
-    subtitle: '3 playable 3D editions: Classic USA, Europe (Stations/Tunnels) & fast Nordic Express',
+    subtitle: '3 sculpted 3D relief maps: USA, Europe (Stations/Tunnels) & fast Nordic Express',
     time: '15–45 min',
     playersLabel: '2–4 Players',
     minPlayers: 2,
     maxPlayers: 4,
-    gradient: 'from-sky-900/65 via-blue-900/45 to-[#1C1924]',
-    badge: '3 Editions · 3D Map',
+    gradient: 'from-[#1a334e] via-[#132234] to-[#0f161f]',
+    badge: 'Vol. III · 3D Atlas',
     hasQr: true,
     rules: [
-      'USA: 22 cities, 45 trains, 2P double-route lock, Longest Route +10.',
-      'Europe: Adds Ferries (require wild locos), mountain Tunnels (3-card check), and 3D Train Stations (+4 unused).',
-      'Nordic Express: Fast 14-city, 20-train map with Star Hub city bonuses (+2 each).',
-      'Includes pass-and-play privacy curtain + optional QR code to view secret Destination Tickets on your phone.',
+      'Dynamic rulebook loads USA, Europe, or Nordic Express rules automatically.',
     ],
   },
   {
     id: 'settlers',
     title: 'Island Settlers',
-    subtitle: '19-hex Catan-style 3D island with robber, roads, cities & 3:1 trading',
+    subtitle: '7 playable Catan-style islands with ships, knights, raids, gold rivers & CPU bots',
     time: '20–40 min',
     playersLabel: '2–4 Players',
     minPlayers: 2,
     maxPlayers: 4,
-    gradient: 'from-emerald-900/60 via-teal-900/45 to-[#1C1924]',
-    badge: 'Catan-Style',
+    gradient: 'from-[#1b4634] via-[#132c22] to-[#0d1914]',
+    badge: 'Vol. IV · 7 Editions',
     rules: [
-      'Snake setup: each player places 2 settlements + 2 roads (2nd grants starting resources).',
-      'Roll dice to harvest Wood, Brick, Sheep, Wheat, and Ore. Rolling 7 moves the Robber!',
-      'Build Roads, Settlements (+1 VP), Cities (+2 VP), or trade 3:1. First to 8 VP wins!',
+      'Dynamic rulebook adapts to all 7 Island Settlers editions automatically.',
     ],
   },
   {
     id: 'connect4',
     title: 'Connect 4',
-    subtitle: '3D vertical sapphire frame with physics-drop discs & smart CPU bot',
+    subtitle: 'Sculpted vertical frame with physics-bounce discs, 4 finishes & smart CPU bot',
     time: '3–8 min',
     playersLabel: '2 Players / Bot',
     minPlayers: 2,
     maxPlayers: 2,
-    gradient: 'from-blue-900/70 via-indigo-900/50 to-[#1C1924]',
-    badge: 'Classic Strategy',
+    gradient: 'from-[#1d3557] via-[#14233b] to-[#0f1622]',
+    badge: 'Vol. V · Classic Strategy',
     rules: [
-      'Tap any column on the 3D frame (or buttons 1–7) to drop a disc.',
-      'First player to connect 4 discs horizontally, vertically, or diagonally wins.',
+      'Drop discs and connect 4 in a row.',
     ],
   },
   {
     id: 'chutes',
     title: 'Chutes & Ladders',
-    subtitle: '10×10 wooden board with 3D ladders, curved chutes, 2–4 pawns & CPU bots',
+    subtitle: '10×10 carved board with 3D ladders, curved chutes, 2–4 pawns & CPU bots',
     time: '8–15 min',
     playersLabel: '2–4 Players',
     minPlayers: 2,
     maxPlayers: 4,
-    gradient: 'from-lime-900/55 via-emerald-900/40 to-[#1C1924]',
-    badge: 'Family Classic',
+    gradient: 'from-[#3f4a1c] via-[#272f14] to-[#16190d]',
+    badge: 'Vol. VI · Family Classic',
     rules: [
       'Roll the 3D die and race to square 100.',
-      'Ladders climb straight up; chutes slide down; rolling a 6 earns an extra turn!',
     ],
   },
 ];
@@ -197,12 +280,47 @@ export function PlayArcadeView({
   const [freeParkingJackpot, setFreeParkingJackpot] = useState(false);
   const [codenamesMode, setCodenamesMode] = useState<CodenamesMode>('duet');
   const [ttrEdition, setTtrEdition] = useState<TtrEdition>('usa');
+  const [connect4Theme, setConnect4Theme] = useState<Connect4Theme>('classic');
+  const [chutesTheme, setChutesTheme] = useState<ChutesTheme>('storybook');
+  const [codenamesTheme, setCodenamesTheme] = useState<CodenamesTheme>('dossier');
+  // null until someone picks, so each theme starts with its own pieces
+  const [tokens, setTokens] = useState<TokenId[] | null>(null);
+  const [speedDeal, setSpeedDeal] = useState(false);
+  const [shortHaul, setShortHaul] = useState(false);
+  const [ttrTheme, setTtrTheme] = useState<TtrTheme>('atlas');
+  const [tycoonTheme, setTycoonTheme] = useState<TycoonTheme>('classic');
+  const [settlersTheme, setSettlersTheme] = useState<SettlersTheme>('classic');
+  const [settlersEdition, setSettlersEdition] = useState<SettlerEdition>('classic');
 
   const [activePlayers, setActivePlayers] = useState<ArcadePlayer[]>(() =>
     createDefaultPlayers(2, [settings.player1Name, settings.player2Name]),
   );
 
   const activeMeta = activeGameId ? ARCADE_GAMES.find((g) => g.id === activeGameId) ?? null : null;
+  const rulebookGameId = activeGameId ?? setupGame?.id ?? null;
+  const rulebookHasBots = setupGame
+    ? setupBots.slice(0, setupCount).some(Boolean)
+    : activePlayers.some((p) => p.isBot);
+  const currentRulebook = rulebookGameId
+    ? getDynamicRulebook({
+        gameId: rulebookGameId,
+        playerCount: setupGame ? setupCount : activePlayers.length,
+        hasBots: rulebookHasBots,
+        tycoonTheme,
+        freeParkingJackpot,
+        speedDeal,
+        codenamesMode,
+        ttrEdition,
+        shortHaul,
+        settlersEdition,
+      })
+    : null;
+
+  // Fetch the boards quietly while the menu is on screen.
+  useEffect(() => {
+    const t = window.setTimeout(() => Object.values(BOARDS).forEach((load) => void load()), 1200);
+    return () => window.clearTimeout(t);
+  }, []);
 
   function toggleMute() {
     const next = !muted;
@@ -246,54 +364,64 @@ export function PlayArcadeView({
     setResetToken((n) => n + 1);
   }
 
-  // Arcade Gallery View
+  // Arcade Gallery View (Grand Tabletop Library)
   if (!activeGameId || !activeMeta) {
     return (
       <div className="space-y-4 px-4 pb-28 pt-4 md:pb-8">
-        <div className="rounded-3xl border border-amber-500/30 bg-gradient-to-br from-[#231E2E] via-[#1C1924] to-[#1D222B] p-5">
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-amber-300">
+        <div className="ml-shelf-hero rounded-3xl p-5 sm:p-6">
+          <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#e2b862]">
             <Users className="h-3.5 w-3.5" />
-            3D Tabletop Arcade · 2–4 Players + CPU Bots
+            The Arcane Tabletop Library · 2–4 Seats &amp; Automatons
           </div>
-          <h2 className="mt-1 text-2xl font-bold tracking-tight text-[#FAF6F0]">
-            Play Together on Your Tablet
+          <h2 className="ml-serif mt-2 text-2xl font-bold tracking-wide text-[#F5EBD6] sm:text-[1.75rem]">
+            Choose a Volume to Open
           </h2>
-          <p className="mt-1.5 text-sm text-[#C8C0D6]">
-            Official Monopoly rules, Codenames with phone QR secret keys, 3 editions of Ticket to Ride, Catan-style Island Settlers, Connect 4, and Chutes &amp; Ladders.
+          <div className="my-2.5 flex items-center gap-2 text-[#d4a351]/60" aria-hidden>
+            <span className="h-px flex-1 bg-gradient-to-r from-transparent via-[#d4a351]/50 to-transparent" />
+            <span className="text-[10px]">◆</span>
+            <span className="h-px flex-1 bg-gradient-to-r from-transparent via-[#d4a351]/50 to-transparent" />
+          </div>
+          <p className="ml-body text-[15px] leading-relaxed text-[#d9cab0]">
+            Six gilt-bound 3D tabletop classics resting by candlelight — complete with seven island expeditions, themed editions, phone QR keys, dynamic rulebooks, and human or bot seats for every volume.
           </p>
         </div>
 
-        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-3">
-          {ARCADE_GAMES.map((game) => (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {ARCADE_GAMES.map((game, idx) => (
             <button
               key={game.id}
               type="button"
               onClick={() => openSetup(game)}
-              className={`group relative overflow-hidden shadow-lg shadow-black/40 flex flex-col justify-between rounded-3xl border border-[#332E42] bg-gradient-to-br ${game.gradient} p-5 text-left transition hover:border-amber-400/70 active:scale-[0.99]`}
+              style={{ animationDelay: `${idx * 55}ms` }}
+              className={`ml-tome-card group min-h-[14rem] flex flex-col justify-between rounded-2xl bg-gradient-to-br ${game.gradient} py-5 pl-8 pr-5 text-left active:scale-[0.99]`}
             >
               <span
                 aria-hidden
-                className="pointer-events-none absolute -bottom-2 right-1 select-none"
+                className="gn-card-art pointer-events-none absolute -bottom-1 right-3 select-none opacity-95"
               >
                 <ArcadeCardArt gameId={game.id} />
               </span>
-              <div className="relative">
+              <div className="relative z-10">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-black/25 px-2.5 py-0.5 text-[10.5px] font-semibold text-amber-200">
+                  <span className="ml-wax-badge inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-semibold tracking-wide">
                     {game.hasQr && <QrCode className="h-3 w-3" />}
                     {game.badge}
                   </span>
-                  <span className="text-[11px] font-medium text-[#C8C0D6]">{game.playersLabel}</span>
+                  <span className="text-[11px] font-medium text-[#d8c8ab]">{game.playersLabel}</span>
                 </div>
-                <h3 className="mt-3 text-xl font-bold text-[#FAF6F0]">{game.title}</h3>
-                <p className="mt-1 text-xs leading-relaxed text-[#D7CFE3]">{game.subtitle}</p>
+                <h3 className="ml-serif mt-3.5 text-xl font-bold tracking-wide text-[#F5EBD6]">
+                  {game.title}
+                </h3>
+                <p className="ml-body mt-1.5 text-[14px] leading-snug text-[#dfd0b6]">
+                  {game.subtitle}
+                </p>
               </div>
-              <div className="relative mt-4 flex items-center justify-between">
-                <div className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-bold text-[#14111A] transition group-hover:bg-amber-400">
+              <div className="relative z-10 mt-4 flex items-center justify-between">
+                <div className="inline-flex items-center gap-1.5 rounded-xl border border-[#f5d58c]/40 bg-[#e2a53e] px-3.5 py-2 text-xs font-bold text-[#1a1008] shadow-md shadow-black/40 transition group-hover:bg-[#f0b752]">
                   <Play className="h-3.5 w-3.5 fill-current" />
-                  Setup &amp; Play
+                  Open Volume
                 </div>
-                <span className="text-[11px] text-[#A69EB5]">{game.time}</span>
+                <span className="text-[11px] text-[#c8b391]">{game.time}</span>
               </div>
             </button>
           ))}
@@ -301,20 +429,30 @@ export function PlayArcadeView({
 
         {/* Pre-Game Setup Modal */}
         {setupGame && (
-          <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 sm:items-center sm:p-4">
-            <div className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-amber-400/40 bg-[#1C1924] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-3xl animate-pop-in">
+          <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 sm:items-center sm:p-4">
+            <div className="ml-parchment-panel max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-3xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:rounded-3xl animate-pop-in">
               <div className="mb-3 flex items-start justify-between">
                 <div>
-                  <h3 className="text-lg font-bold text-[#FAF6F0]">{setupGame.title} Setup</h3>
-                  <p className="text-xs text-[#A69EB5]">{setupGame.playersLabel} · {setupGame.time}</p>
+                  <h3 className="ml-serif text-lg font-bold text-[#F5EBD6]">{setupGame.title}</h3>
+                  <p className="text-xs text-[#b8a386]">{setupGame.playersLabel} · {setupGame.time}</p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setSetupGame(null)}
-                  className="rounded-lg p-1.5 text-[#A69EB5] hover:bg-white/10"
-                >
-                  <X className="h-5 w-5" />
-                </button>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowRules(true)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#5a4126] bg-[#2a1d14] px-2.5 py-1.5 text-[11px] font-semibold text-[#f3cf85] hover:bg-[#38271b]"
+                  >
+                    <BookOpen className="h-3.5 w-3.5" />
+                    Rules
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSetupGame(null)}
+                    className="rounded-lg p-1.5 text-[#b8a386] hover:bg-white/10"
+                  >
+                    <X className="h-5 w-5" />
+                  </button>
+                </div>
               </div>
 
               <div className="space-y-4">
@@ -349,6 +487,81 @@ export function PlayArcadeView({
                       </button>
                     </div>
                   </div>
+                )}
+
+                {setupGame.id === 'settlers' && (
+                  <div>
+                    <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#A69EB5]">
+                      Game Mode
+                    </div>
+                    <div className="space-y-1.5">
+                      {Object.values(SETTLER_EDITIONS).map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => setSettlersEdition(m.id)}
+                          className={`flex w-full flex-col rounded-xl border px-3 py-2 text-left ${
+                            settlersEdition === m.id ? 'border-amber-400 bg-amber-500/20' : 'border-[#332E42] bg-[#262232]'
+                          }`}
+                        >
+                          <span className="text-xs font-bold text-[#FAF6F0]">{m.name} · {m.winVp} VP</span>
+                          <span className="text-[10.5px] text-[#C8C0D6]">{m.subtitle}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {setupGame.id === 'connect4' && (
+                  <ThemePicker options={CONNECT4_THEMES} value={connect4Theme} onChange={setConnect4Theme} />
+                )}
+                {setupGame.id === 'chutes' && (
+                  <ThemePicker options={CHUTES_THEMES} value={chutesTheme} onChange={setChutesTheme} />
+                )}
+                {setupGame.id === 'codenames' && (
+                  <ThemePicker options={CODENAMES_THEMES} value={codenamesTheme} onChange={setCodenamesTheme} />
+                )}
+                {setupGame.id === 'tycoon' && (
+                  <ModeToggle
+                    label="Speed Deal"
+                    hint="Everyone starts with 3 random properties"
+                    checked={speedDeal}
+                    onChange={setSpeedDeal}
+                  />
+                )}
+                {setupGame.id === 'ttr' && (
+                  <ModeToggle
+                    label="Short Haul"
+                    hint="Fewer trains each, for a quicker game"
+                    checked={shortHaul}
+                    onChange={setShortHaul}
+                  />
+                )}
+                {setupGame.id === 'settlers' && (
+                  <ThemePicker options={SETTLERS_THEMES} value={settlersTheme} onChange={setSettlersTheme} />
+                )}
+                {setupGame.id === 'tycoon' && (
+                  <>
+                    <ThemePicker
+                      options={TYCOON_THEMES}
+                      value={tycoonTheme}
+                      onChange={(id) => {
+                        setTycoonTheme(id);
+                        setTokens(null);
+                      }}
+                    />
+                    <Suspense fallback={<div className="h-32" />}>
+                      <TokenPicker
+                        theme={tycoonTheme}
+                        names={createDefaultPlayers(setupCount, setupNames, setupBots).map((p) => p.name)}
+                        value={tokens}
+                        onChange={setTokens}
+                      />
+                    </Suspense>
+                  </>
+                )}
+                {setupGame.id === 'ttr' && (
+                  <ThemePicker options={TTR_THEMES} value={ttrTheme} onChange={setTtrTheme} />
                 )}
 
                 {setupGame.id === 'ttr' && (
@@ -421,58 +634,118 @@ export function PlayArcadeView({
                   </div>
                 )}
 
-                {/* Player Names & Human / Bot toggles */}
-                {setupGame.id !== 'codenames' && (
-                  <div className="space-y-2">
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[#A69EB5]">
-                      Seats (Human or CPU Bot)
-                    </div>
-                    {Array.from({ length: setupCount }, (_, i) => (
-                      <div key={i} className="flex items-center gap-2">
-                        <span
-                          className="h-3.5 w-3.5 shrink-0 rounded-full"
-                          style={{ backgroundColor: PLAYER_PALETTE[i].colorHex }}
-                        />
-                        <input
-                          type="text"
-                          maxLength={24}
-                          value={setupNames[i]}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setSetupNames((arr) => arr.map((n, idx) => (idx === i ? val : n)));
-                          }}
-                          className="min-w-0 flex-1 rounded-xl border border-[#332E42] bg-[#262232] px-3 py-2 text-xs text-[#FAF6F0]"
-                        />
-                        {setupGame.id !== 'settlers' && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setSetupBots((arr) => arr.map((b, idx) => (idx === i ? !b : b)))
-                            }
-                            className={`inline-flex shrink-0 items-center gap-1 rounded-xl border px-2.5 py-2 text-[11px] font-semibold ${
-                              setupBots[i]
-                                ? 'border-sky-400 bg-sky-500/20 text-sky-200'
-                                : 'border-[#332E42] bg-[#262232] text-[#C8C0D6]'
-                            }`}
-                          >
-                            {setupBots[i] ? <Bot className="h-3.5 w-3.5" /> : <User className="h-3.5 w-3.5" />}
-                            {setupBots[i] ? 'Bot' : 'Human'}
-                          </button>
-                        )}
-                      </div>
-                    ))}
+                {/* Player Names & Human / Bot toggles (enabled for ALL 6 games!) */}
+                <div className="space-y-2">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[#b8a386]">
+                    {setupGame.id === 'codenames'
+                      ? codenamesMode === 'duet'
+                        ? 'Partners (Human or Bot)'
+                        : 'Teams (Human or Bot)'
+                      : 'Seats (Human or CPU Bot)'}
                   </div>
-                )}
+                  {Array.from({ length: setupCount }, (_, i) => (
+                    <div key={i} className="flex items-center gap-2">
+                      <span
+                        className="h-3.5 w-3.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: PLAYER_PALETTE[i].colorHex }}
+                      />
+                      <input
+                        type="text"
+                        maxLength={24}
+                        value={setupNames[i]}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setSetupNames((arr) => arr.map((n, idx) => (idx === i ? val : n)));
+                        }}
+                        className="min-w-0 flex-1 rounded-xl border border-[#4a3520] bg-[#2a1d14] px-3 py-2 text-xs text-[#F5EBD6]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSetupBots((arr) => arr.map((b, idx) => (idx === i ? !b : b)))
+                        }
+                        className={`inline-flex shrink-0 items-center gap-1 rounded-xl border px-2.5 py-2 text-[11px] font-semibold ${
+                          setupBots[i]
+                            ? 'border-sky-400 bg-sky-500/20 text-sky-200'
+                            : 'border-[#4a3520] bg-[#2a1d14] text-[#d8c8ab]'
+                        }`}
+                      >
+                        {setupBots[i] ? <Bot className="h-3.5 w-3.5" /> : <User className="h-3.5 w-3.5" />}
+                        {setupBots[i] ? 'Bot' : 'Human'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
 
                 <button
                   type="button"
                   onClick={launchGame}
-                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-amber-500 py-3 text-sm font-bold text-[#14111A]"
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#e2a53e] py-3 text-sm font-bold text-[#1a1008] shadow-md shadow-black/40 hover:bg-[#f0b752]"
                 >
                   <Play className="h-4 w-4 fill-current" />
                   Start {setupGame.title}
                 </button>
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* Dynamic Rulebook preview from Setup Modal */}
+        {showRules && currentRulebook && (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 p-4">
+            <div className="ml-parchment-panel max-h-[85vh] w-full max-w-md overflow-y-auto rounded-3xl p-5 animate-pop-in">
+              <div className="mb-3 flex items-start justify-between gap-2">
+                <div>
+                  <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#e2a53e]">
+                    {currentRulebook.modeLabel}
+                  </div>
+                  <h3 className="ml-serif text-lg font-bold text-[#F5EBD6]">
+                    {currentRulebook.title} — Rulebook
+                  </h3>
+                  <p className="text-xs text-[#b8a386]">{currentRulebook.subtitle}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowRules(false)}
+                  className="rounded-lg p-1 text-[#b8a386] hover:bg-white/10"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="space-y-3">
+                {currentRulebook.sections.map((section, si) => (
+                  <div
+                    key={si}
+                    className="rounded-2xl border border-[#4a3520] bg-[#241811]/90 p-3"
+                  >
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <h4 className="ml-serif text-xs font-bold tracking-wide text-[#f3cf85]">
+                        {section.heading}
+                      </h4>
+                      {section.badge && (
+                        <span className="ml-wax-badge rounded-full px-2 py-0.5 text-[9.5px] font-semibold">
+                          {section.badge}
+                        </span>
+                      )}
+                    </div>
+                    <ul className="space-y-1.5 text-xs leading-relaxed text-[#e6d7bd]">
+                      {section.rules.map((r, i) => (
+                        <li key={i} className="flex gap-2">
+                          <span className="font-bold text-[#e2a53e]">◆</span>
+                          <span>{r}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowRules(false)}
+                className="mt-4 w-full rounded-xl bg-[#e2a53e] py-2.5 text-xs font-bold text-[#1a1008]"
+              >
+                Close Rulebook
+              </button>
             </div>
           </div>
         )}
@@ -482,21 +755,22 @@ export function PlayArcadeView({
 
   // Full-Bleed Active 3D Arena
   return (
-    <div className="flex h-[calc(100dvh-60px)] w-full flex-col overflow-hidden bg-[#121016]">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#2B2638] bg-[#16131C] px-3 py-2">
+    <div className="flex h-[calc(100dvh-60px)] w-full flex-col overflow-hidden bg-[#140d09]">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#4a3520] bg-[#1a110c] px-3 py-2">
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => onSelectGame(null)}
-            className="inline-flex items-center gap-1 rounded-xl border border-[#332E42] bg-[#262232] px-2.5 py-1.5 text-xs font-semibold text-[#FAF6F0]"
+            className="inline-flex items-center gap-1 rounded-xl border border-[#4a3520] bg-[#2a1d14] px-2.5 py-1.5 text-xs font-semibold text-[#F5EBD6]"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            Arcade
+            Library
           </button>
-          <span className="text-sm font-bold text-[#FAF6F0]">
+          <span className="ml-serif text-sm font-bold text-[#F5EBD6]">
             {activeMeta.title}
             {activeGameId === 'ttr' ? ` · ${TTR_MAPS[ttrEdition].title}` : ''}
             {activeGameId === 'codenames' ? ` · ${codenamesMode === 'duet' ? 'Duet' : 'Classic'}` : ''}
+            {activeGameId === 'settlers' ? ` · ${SETTLER_EDITIONS[settlersEdition].name}` : ''}
           </span>
         </div>
 
@@ -539,8 +813,10 @@ export function PlayArcadeView({
       </div>
 
       <div className="relative min-h-0 flex-1">
+        <Arena key={activeGameId}>
         {activeGameId === 'connect4' && (
           <Connect4Board3D
+            theme={connect4Theme}
             players={activePlayers}
             cameraPreset={cameraPreset}
             onFinish={setPendingResult}
@@ -549,6 +825,7 @@ export function PlayArcadeView({
         )}
         {activeGameId === 'chutes' && (
           <ChutesBoard3D
+            theme={chutesTheme}
             players={activePlayers}
             cameraPreset={cameraPreset}
             onFinish={setPendingResult}
@@ -557,8 +834,10 @@ export function PlayArcadeView({
         )}
         {activeGameId === 'tycoon' && (
           <TycoonBoard3D
+            theme={tycoonTheme}
+            tokens={tokens ?? undefined}
             players={activePlayers}
-            options={{ freeParkingJackpot }}
+            options={{ freeParkingJackpot, speedDeal }}
             cameraPreset={cameraPreset}
             onFinish={setPendingResult}
             resetToken={resetToken}
@@ -566,6 +845,8 @@ export function PlayArcadeView({
         )}
         {activeGameId === 'settlers' && (
           <SettlersBoard3D
+            edition={settlersEdition}
+            theme={settlersTheme}
             players={activePlayers}
             cameraPreset={cameraPreset}
             onFinish={setPendingResult}
@@ -574,8 +855,10 @@ export function PlayArcadeView({
         )}
         {activeGameId === 'codenames' && (
           <CodenamesBoard3D
+            theme={codenamesTheme}
             mode={codenamesMode}
-            playerNames={[settings.player1Name, settings.player2Name]}
+            players={activePlayers}
+            playerNames={activePlayers.map((p) => p.name)}
             cameraPreset={cameraPreset}
             onFinish={setPendingResult}
             resetToken={resetToken}
@@ -584,35 +867,62 @@ export function PlayArcadeView({
         {activeGameId === 'ttr' && (
           <TicketToRideBoard3D
             edition={ttrEdition}
+            night={ttrTheme === 'midnight'}
+            shortHaul={shortHaul}
             players={activePlayers}
             cameraPreset={cameraPreset}
             onFinish={setPendingResult}
             resetToken={resetToken}
           />
         )}
+        </Arena>
       </div>
 
-      {showRules && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <div className="w-full max-w-sm rounded-3xl border border-[#332E42] bg-[#1C1924] p-5 shadow-2xl">
-            <div className="mb-3 flex items-center justify-between">
-              <h3 className="text-base font-bold text-[#FAF6F0]">{activeMeta.title} — Rules</h3>
-              <button type="button" onClick={() => setShowRules(false)} className="rounded-lg p-1 text-[#A69EB5]">
+      {showRules && currentRulebook && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
+          <div className="ml-parchment-panel max-h-[85vh] w-full max-w-md overflow-y-auto rounded-3xl p-5 animate-pop-in">
+            <div className="mb-3 flex items-start justify-between gap-2">
+              <div>
+                <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#e2a53e]">
+                  {currentRulebook.modeLabel}
+                </div>
+                <h3 className="ml-serif text-lg font-bold text-[#F5EBD6]">
+                  {currentRulebook.title} — Rulebook
+                </h3>
+                <p className="text-xs text-[#b8a386]">{currentRulebook.subtitle}</p>
+              </div>
+              <button type="button" onClick={() => setShowRules(false)} className="rounded-lg p-1 text-[#b8a386] hover:bg-white/10">
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <ul className="space-y-2 text-xs leading-relaxed text-[#D7CFE3]">
-              {activeMeta.rules.map((r, i) => (
-                <li key={i} className="flex gap-2">
-                  <span className="font-bold text-amber-400">{i + 1}.</span>
-                  <span>{r}</span>
-                </li>
+            <div className="space-y-3">
+              {currentRulebook.sections.map((section, si) => (
+                <div key={si} className="rounded-2xl border border-[#4a3520] bg-[#241811]/90 p-3">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <h4 className="ml-serif text-xs font-bold tracking-wide text-[#f3cf85]">
+                      {section.heading}
+                    </h4>
+                    {section.badge && (
+                      <span className="ml-wax-badge rounded-full px-2 py-0.5 text-[9.5px] font-semibold">
+                        {section.badge}
+                      </span>
+                    )}
+                  </div>
+                  <ul className="space-y-1.5 text-xs leading-relaxed text-[#e6d7bd]">
+                    {section.rules.map((r, i) => (
+                      <li key={i} className="flex gap-2">
+                        <span className="font-bold text-[#e2a53e]">◆</span>
+                        <span>{r}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               ))}
-            </ul>
+            </div>
             <button
               type="button"
               onClick={() => setShowRules(false)}
-              className="mt-4 w-full rounded-xl bg-amber-500 py-2 text-xs font-bold text-[#14111A]"
+              className="mt-4 w-full rounded-xl bg-[#e2a53e] py-2.5 text-xs font-bold text-[#1a1008]"
             >
               Got it
             </button>

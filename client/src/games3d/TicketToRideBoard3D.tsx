@@ -36,10 +36,15 @@ import {
   type OrbitController,
 } from './sceneUtils';
 import { sfx } from './soundFx';
-import { createCartographicMapTexture, getScenicPropsForEdition } from './ttrMapArt';
+import { createCartographicMapTexture } from './ttrMapArt';
+import { buildRailwayRelief } from './ttrTerrain';
 
 interface TicketToRideBoard3DProps {
   edition: TtrEdition;
+  /** Midnight map instead of the daytime atlas. */
+  night?: boolean;
+  /** Short Haul: a little over half the trains, for a quicker game. */
+  shortHaul?: boolean;
   players: ArcadePlayer[];
   cameraPreset: CameraPreset;
   onFinish: (result: ArcadeGameResult) => void;
@@ -101,16 +106,16 @@ function createLabelSprite(text: string, isStar = false): THREE.Sprite {
   c.width = 320;
   c.height = 72;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = isStar ? 'rgba(245,158,11,0.96)' : 'rgba(16,13,20,0.88)';
+  ctx.fillStyle = isStar ? '#d9992e' : '#efe2c2';
   ctx.beginPath();
-  ctx.roundRect(12, 8, 296, 56, 20);
+  ctx.roundRect(12, 8, 296, 56, 9);
   ctx.fill();
-  ctx.strokeStyle = isStar ? '#fef08a' : 'rgba(245, 226, 178, 0.42)';
+  ctx.strokeStyle = isStar ? '#fff0b8' : '#5b3a20';
   ctx.lineWidth = 4;
   ctx.stroke();
 
-  ctx.fillStyle = isStar ? '#14111a' : '#faf6f0';
-  ctx.font = '800 30px sans-serif';
+  ctx.fillStyle = '#2a1a10';
+  ctx.font = '700 32px Georgia, serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(isStar ? `★ ${text}` : text, 160, 37);
@@ -177,6 +182,8 @@ const COLOR_BADGE: Record<TtrColor, { label: string; bg: string; text: string }>
 
 export function TicketToRideBoard3D({
   edition,
+  night = false,
+  shortHaul = false,
   players,
   cameraPreset,
   onFinish,
@@ -186,9 +193,12 @@ export function TicketToRideBoard3D({
   const mapDef = TTR_MAPS[edition];
   const playerNames = useMemo(() => players.map((p) => p.name), [players]);
 
-  const [state, setState] = useState<TtrState>(() =>
-    createTicketToRideState(edition, playerNames),
-  );
+  const deal = () => {
+    const s = createTicketToRideState(edition, playerNames);
+    if (!shortHaul) return s;
+    return { ...s, players: s.players.map((p) => ({ ...p, trainsLeft: Math.round(p.trainsLeft * 0.55) })) };
+  };
+  const [state, setState] = useState<TtrState>(deal);
   const [selectedTicketIds, setSelectedTicketIds] = useState<Set<string>>(() => new Set());
   const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null);
   const [stationMode, setStationMode] = useState(false);
@@ -212,7 +222,7 @@ export function TicketToRideBoard3D({
   const humanCount = players.filter((p) => !p.isBot).length;
 
   useEffect(() => {
-    const fresh = createTicketToRideState(edition, playerNames);
+    const fresh = deal();
     finishedReportedRef.current = false;
     prevPlayerRef.current = 0;
     setState(fresh);
@@ -281,7 +291,7 @@ export function TicketToRideBoard3D({
     } else if (cameraPreset === 'p2') {
       orbitRef.current.setPreset({ theta: Math.PI, phi: 0.78, radius: 12.6, target: new THREE.Vector3(0, 0, 0) });
     } else {
-      orbitRef.current.setPreset({ theta: 0.08, phi: 0.62, radius: 13.4, target: new THREE.Vector3(0, 0, 0) });
+      orbitRef.current.setPreset({ theta: 0.08, phi: 0.62, radius: 14.8, target: new THREE.Vector3(0, 0, 0) });
     }
   }, [cameraPreset]);
 
@@ -335,92 +345,45 @@ export function TicketToRideBoard3D({
     const container = containerRef.current;
     if (!container) return;
 
-    const ctx = createTabletopScene(container);
+    const ctx = createTabletopScene(container, night ? 'noir' : 'walnut', true, 8.6, 'tickettoride');
     const { scene, camera, renderer } = ctx;
 
-    // Edition-styled 3D ocean base + framed vintage cartographic map board
-    const ocean = new THREE.Mesh(
-      new THREE.BoxGeometry(13.9, 0.24, 9.3),
-      new THREE.MeshPhysicalMaterial({
-        color: mapDef.oceanColor,
-        roughness: 0.18,
-        metalness: 0.22,
-        clearcoat: 0.75,
-      }),
-    );
-    ocean.position.y = -0.06;
-    ocean.receiveShadow = true;
-    scene.add(ocean);
-
-    const brassMat = new THREE.MeshStandardMaterial({ color: '#d4a351', metalness: 0.85, roughness: 0.24 });
-    const mapTex = applyCrispTexture(
-      createCartographicMapTexture(edition),
-      renderer,
-    );
-    const edgeMat = new THREE.MeshStandardMaterial({ color: '#3b2416', roughness: 0.6 });
-    const topMapMat = new THREE.MeshStandardMaterial({ map: mapTex, roughness: 0.68 });
-    const board = new THREE.Mesh(
-      new THREE.BoxGeometry(12.6, 0.16, 8.2),
-      [edgeMat, edgeMat, topMapMat, edgeMat, edgeMat, edgeMat],
-    );
-    board.position.y = 0.06;
-    board.receiveShadow = true;
-    board.castShadow = true;
-    scene.add(board);
-
-    // Molded brass corner plates around the map frame
-    const cornerPlateGeo = new THREE.BoxGeometry(0.45, 0.2, 0.45);
+    // Walnut tray with a raised moulding around the relief
+    const brassMat = new THREE.MeshStandardMaterial({ color: '#c08f45', metalness: 0.95, roughness: 0.26 });
+    const trayMat = new THREE.MeshPhysicalMaterial({ color: '#4a2a18', roughness: 0.42, clearcoat: 0.25 });
+    const tray = new THREE.Mesh(new THREE.BoxGeometry(13.7, 0.2, 9.3), trayMat);
+    tray.position.y = -0.06;
+    tray.receiveShadow = true;
+    scene.add(tray);
+    for (const side of [-1, 1]) {
+      const long = new THREE.Mesh(new THREE.BoxGeometry(13.8, 0.36, 0.5), trayMat);
+      long.position.set(0, 0.03, side * 4.33);
+      const short = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.36, 9.16), trayMat);
+      short.position.set(side * 6.53, 0.03, 0);
+      const longTrim = new THREE.Mesh(new THREE.BoxGeometry(12.6, 0.05, 0.05), brassMat);
+      longTrim.position.set(0, 0.2, side * 4.12);
+      const shortTrim = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 8.26), brassMat);
+      shortTrim.position.set(side * 6.31, 0.2, 0);
+      for (const rail of [long, short, longTrim, shortTrim]) {
+        rail.castShadow = rail.receiveShadow = true;
+        scene.add(rail);
+      }
+    }
+    const cornerPlateGeo = new THREE.BoxGeometry(0.62, 0.05, 0.62);
+    const studGeo = new THREE.SphereGeometry(0.07, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2);
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
         const plate = new THREE.Mesh(cornerPlateGeo, brassMat);
-        plate.position.set(sx * 6.28, 0.06, sz * 4.08);
-        scene.add(plate);
+        plate.position.set(sx * 6.52, 0.225, sz * 4.32);
+        const stud = new THREE.Mesh(studGeo, brassMat);
+        stud.position.set(sx * 6.52, 0.25, sz * 4.32);
+        scene.add(plate, stud);
       }
     }
 
-    // Scenic 3D relief props (mountains, pines, ocean sailboats) clear of cities & routes
-    const scenicProps = getScenicPropsForEdition(edition, mapDef.cities, mapDef.routes);
-    const mtnMat = new THREE.MeshStandardMaterial({ color: edition === 'nordic' ? '#64748b' : '#57534e', roughness: 0.86 });
-    const snowMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.55 });
-    const trunkMat = new THREE.MeshStandardMaterial({ color: '#5c3a21', roughness: 0.85 });
-    const pineMat = new THREE.MeshStandardMaterial({ color: edition === 'nordic' ? '#1e4d3e' : '#166534', roughness: 0.78 });
-    const hullMat = new THREE.MeshStandardMaterial({ color: '#78350f', roughness: 0.6 });
-    const sailMat = new THREE.MeshStandardMaterial({ color: '#faf6f0', roughness: 0.4, side: THREE.DoubleSide });
-
-    for (const p of scenicProps) {
-      if (p.kind === 'mountain') {
-        const g = new THREE.Group();
-        const peak = new THREE.Mesh(new THREE.ConeGeometry(0.28 * p.scale, 0.5 * p.scale, 5), mtnMat);
-        peak.position.y = 0.25 * p.scale;
-        peak.castShadow = true;
-        const cap = new THREE.Mesh(new THREE.ConeGeometry(0.11 * p.scale, 0.19 * p.scale, 5), snowMat);
-        cap.position.y = 0.41 * p.scale;
-        g.add(peak, cap);
-        g.position.set(p.x, 0.14, p.z);
-        scene.add(g);
-      } else if (p.kind === 'pine') {
-        const g = new THREE.Group();
-        for (const [ox, oz, s] of [[-0.08, -0.05, 0.85], [0.1, 0.06, 0.72]]) {
-          const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.03, 0.12 * s, 6), trunkMat);
-          trunk.position.set(ox, 0.06 * s, oz);
-          const cone = new THREE.Mesh(new THREE.ConeGeometry(0.12 * s, 0.28 * s, 6), pineMat);
-          cone.position.set(ox, 0.22 * s, oz);
-          cone.castShadow = true;
-          g.add(trunk, cone);
-        }
-        g.position.set(p.x, 0.14, p.z);
-        scene.add(g);
-      } else {
-        const g = new THREE.Group();
-        const hull = new THREE.Mesh(new THREE.BoxGeometry(0.22 * p.scale, 0.06, 0.1 * p.scale), hullMat);
-        hull.position.y = 0.03;
-        const sail = new THREE.Mesh(new THREE.ConeGeometry(0.09 * p.scale, 0.24 * p.scale, 3), sailMat);
-        sail.position.set(0.01, 0.18 * p.scale, 0);
-        g.add(hull, sail);
-        g.position.set(p.x, 0.14, p.z);
-        scene.add(g);
-      }
-    }
+    const { texture: mapTex, mask } = createCartographicMapTexture(edition, night);
+    applyCrispTexture(mapTex, renderer);
+    scene.add(buildRailwayRelief(edition, mapDef.cities, mapDef.routes, mapTex, mask, night));
 
     const sparkles = createSparkleSystem(scene);
     const starFinials: THREE.Mesh[] = [];
@@ -430,8 +393,8 @@ export function TicketToRideBoard3D({
     const routeHitTargets: THREE.Mesh[] = [];
 
     // Brass-rimmed city plazas + spinning Star Hub finials (Nordic)
-    const cityGeo = new THREE.CylinderGeometry(0.22, 0.26, 0.12, 24);
-    const plazaRingGeo = new THREE.TorusGeometry(0.24, 0.025, 8, 24);
+    const cityGeo = new THREE.CylinderGeometry(0.15, 0.18, 0.12, 24);
+    const plazaRingGeo = new THREE.TorusGeometry(0.165, 0.025, 8, 24);
     for (const c of mapDef.cities) {
       const disc = new THREE.Mesh(
         cityGeo,
@@ -526,7 +489,7 @@ export function TicketToRideBoard3D({
 
           // Dark espresso casing base so yellow/white/green tracks pop cleanly off parchment & snow!
           const casing = new THREE.Mesh(
-            new THREE.BoxGeometry(Math.max(0.22, segLen * 0.91), 0.052, 0.265),
+            new THREE.BoxGeometry(Math.max(0.22, segLen * 0.91), 0.13, 0.255),
             new THREE.MeshStandardMaterial({
               color: canClaim ? '#f59e0b' : '#1c1612',
               roughness: 0.65,
@@ -534,7 +497,8 @@ export function TicketToRideBoard3D({
               emissiveIntensity: canClaim ? 0.45 : 0,
             }),
           );
-          casing.position.set(sx, 0.162, sz);
+          casing.position.set(sx, 0.123, sz);
+          casing.castShadow = casing.receiveShadow = true;
           casing.rotation.y = angleY;
           routesGroup.add(casing);
 
@@ -549,7 +513,8 @@ export function TicketToRideBoard3D({
               emissiveIntensity: canClaim ? 0.24 : 0.08,
             }),
           );
-          slot.position.set(sx, 0.185, sz);
+          slot.castShadow = slot.receiveShadow = true;
+          slot.position.set(sx, 0.19, sz);
           slot.rotation.y = angleY;
           slot.userData = { routeId: r.id };
           routesGroup.add(slot);
@@ -615,7 +580,7 @@ export function TicketToRideBoard3D({
     const orbit = attachOrbitController(
       renderer.domElement,
       camera,
-      { theta: 0.08, phi: 0.62, radius: 13.4, target: new THREE.Vector3(0, 0, 0) },
+      { theta: 0.08, phi: 0.62, radius: 14.8, target: new THREE.Vector3(0, 0, 0) },
       {
         minRadius: 6,
         maxRadius: 21,
@@ -655,7 +620,7 @@ export function TicketToRideBoard3D({
       ctx.dispose();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [edition]);
+  }, [edition, night]);
 
   const curPlayer = state.players[state.currentPlayer];
   const isBotTurn = Boolean(players[state.currentPlayer]?.isBot);
@@ -988,7 +953,7 @@ export function TicketToRideBoard3D({
         <button
           type="button"
           onClick={() => {
-            const fresh = createTicketToRideState(edition, playerNames);
+            const fresh = deal();
             finishedReportedRef.current = false;
             setState(fresh);
             setSelectedTicketIds(new Set());

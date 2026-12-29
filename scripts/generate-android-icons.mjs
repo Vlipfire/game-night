@@ -50,6 +50,16 @@ function roundedBoxDist(px, py, halfW, halfH, radius) {
   return Math.sqrt(Math.max(qx, 0) ** 2 + Math.max(qy, 0) ** 2) + Math.min(Math.max(qx, qy), 0) - radius;
 }
 
+const HD_GLYPHS = [
+  '#...#.####.',
+  '#...#.#...#',
+  '#...#.#...#',
+  '#####.#...#',
+  '#...#.#...#',
+  '#...#.#...#',
+  '#...#.####.',
+];
+
 function renderIcon(size, opts = { round: false, foregroundOnly: false }) {
   const rgba = Buffer.alloc(size * size * 4);
   const cx = size / 2;
@@ -122,6 +132,16 @@ function renderIcon(size, opts = { round: false, foregroundOnly: false }) {
             b = p.color[2];
           }
         }
+      }
+
+      // HD badge across the lower edge of the die
+      const by = dy - size * 0.27 * scale;
+      if (roundedBoxDist(dx, by, size * 0.21 * scale, size * 0.12 * scale, size * 0.04 * scale) <= 0) {
+        [r, g, b, a] = [245, 158, 11, 255];
+        const px = size * 0.023 * scale;
+        const col = Math.floor(dx / px + 5.5);
+        const row = Math.floor(by / px + 3.5);
+        if (HD_GLYPHS[row]?.[col] === '#') [r, g, b] = [20, 17, 26];
       }
 
       rgba[idx] = r;

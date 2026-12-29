@@ -1,11 +1,13 @@
-import { QrCode, RotateCcw, Send, Shield, SkipForward } from 'lucide-react';
+import { Bot, QrCode, RotateCcw, Send, Shield, SkipForward, Sparkles } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import {
   canEndCodenamesTurn,
   canGuessCodenamesCard,
+  chooseCodenamesBotGuess,
   codenamesClueProblem,
   createCodenamesState,
+  generateCodenamesBotClue,
   UNLIMITED_CLUE,
   encodeCodenamesQrHash,
   endCodenamesTurn,
@@ -16,7 +18,7 @@ import {
   type CodenamesMode,
   type CodenamesState,
 } from '@shared/games/codenames';
-import { getQrBaseUrl } from '@shared/games/players';
+import { getQrBaseUrl, type ArcadePlayer } from '@shared/games/players';
 import { QrCodeModal } from '../components/QrCodeModal';
 import type { ArcadeGameResult } from './Connect4Board3D';
 import {
@@ -26,11 +28,21 @@ import {
   createTabletopScene,
   type CameraPreset,
   type OrbitController,
+  type StudioTheme,
 } from './sceneUtils';
+import type { CodenamesTheme } from './gameThemes';
 import { sfx } from './soundFx';
 
+const LOOKS: Record<CodenamesTheme, { studio: StudioTheme; mat: string; stitch: string; rivet: string }> = {
+  dossier: { studio: 'walnut', mat: '#172126', stitch: '#b08d57', rivet: '#d4a351' },
+  noir: { studio: 'noir', mat: '#101118', stitch: '#64748b', rivet: '#cbd5e1' },
+  baize: { studio: 'walnut', mat: '#10533a', stitch: '#e6c77f', rivet: '#d4a351' },
+};
+
 interface CodenamesBoard3DProps {
+  theme?: CodenamesTheme;
   mode: CodenamesMode;
+  players?: ArcadePlayer[];
   playerNames: string[];
   cameraPreset: CameraPreset;
   onFinish: (result: ArcadeGameResult) => void;
@@ -179,12 +191,17 @@ function KeyGridPreview({ words, cells }: { words: string[]; cells: AnyKeyCell[]
 }
 
 export function CodenamesBoard3D({
+  theme = 'dossier',
   mode,
+  players,
   playerNames,
   cameraPreset,
   onFinish,
   resetToken,
 }: CodenamesBoard3DProps) {
+  const isSeatBot = (idx: number) => Boolean(players?.[idx]?.isBot);
+  const giverSeatIdx = mode === 'duet' ? 0 : 0;
+  void giverSeatIdx;
   const containerRef = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<CodenamesState>(() => createCodenamesState(mode));
   const [clueWord, setClueWord] = useState('');
@@ -250,6 +267,60 @@ export function CodenamesBoard3D({
     }
   }, [cameraPreset]);
 
+  const teamIdx = state.currentTeam === 'red' ? 0 : 1;
+  const activeGiverIdx = teamIdx;
+  const activeGuesserIdx = state.mode === 'duet' ? 1 - teamIdx : teamIdx;
+  const botGivingClue =
+    !state.winner && !state.clue && !state.suddenDeath && isSeatBot(activeGiverIdx);
+  const botGuessing =
+    !state.winner && (Boolean(state.clue) || state.suddenDeath) && isSeatBot(activeGuesserIdx);
+
+  // Automated AI Clue Giver
+  useEffect(() => {
+    if (!botGivingClue) return;
+    const timer = window.setTimeout(() => {
+      const cur = stateRef.current;
+      if (cur.winner || cur.clue || cur.suddenDeath) return;
+      const clue = generateCodenamesBotClue(cur);
+      sfx.build();
+      setNotice('');
+      const next = submitCodenamesClue(cur, clue.word, clue.count);
+      stateRef.current = next;
+      setState(next);
+    }, 750);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [botGivingClue, state.currentTeam, state.winner, state.clue, state.suddenDeath]);
+
+  // Automated AI Guesser
+  useEffect(() => {
+    if (!botGuessing) return;
+    const timer = window.setTimeout(() => {
+      const cur = stateRef.current;
+      if (cur.winner || (!cur.clue && !cur.suddenDeath)) return;
+      const pick = chooseCodenamesBotGuess(cur);
+      if (pick === 'stop') {
+        handleEndTurn();
+      } else {
+        handleGuess(pick);
+      }
+    }, 900);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [botGuessing, state.currentTeam, state.clue, state.guessesThisTurn, state.suddenDeath, state.winner]);
+
+  function handleAskAiClue() {
+    const cur = stateRef.current;
+    if (cur.winner || cur.clue || cur.suddenDeath) return;
+    const clue = generateCodenamesBotClue(cur);
+    sfx.build();
+    setNotice('');
+    setClueWord('');
+    const next = submitCodenamesClue(cur, clue.word, clue.count);
+    stateRef.current = next;
+    setState(next);
+  }
+
   function handleGuess(index: number) {
     const cur = stateRef.current;
     if (!canGuessCodenamesCard(cur, index)) {
@@ -309,7 +380,8 @@ export function CodenamesBoard3D({
     const container = containerRef.current;
     if (!container) return;
 
-    const ctx = createTabletopScene(container);
+    const look = LOOKS[theme];
+    const ctx = createTabletopScene(container, look.studio, true, 8.4, 'codenames');
     const { scene, camera, renderer } = ctx;
 
     // Dark espionage leather desk mat with brass corner rivets
@@ -317,19 +389,36 @@ export function CodenamesBoard3D({
     const matD = 5 * (CARD_H + GAP_Z) + 1.0;
     const mat = new THREE.Mesh(
       new THREE.BoxGeometry(matW, 0.14, matD),
-      new THREE.MeshStandardMaterial({ color: '#172126', roughness: 0.72, metalness: 0.12 }),
+      new THREE.MeshStandardMaterial({ color: look.mat, roughness: 0.72, metalness: 0.12 }),
     );
     mat.position.y = -0.05;
     mat.receiveShadow = true;
     scene.add(mat);
 
-    const brassMat = new THREE.MeshStandardMaterial({ color: '#d4a351', metalness: 0.85, roughness: 0.24 });
+    const brassMat = new THREE.MeshStandardMaterial({ color: look.rivet, metalness: 0.85, roughness: 0.24 });
     const rivetGeo = new THREE.CylinderGeometry(0.11, 0.11, 0.06, 16);
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
         const rivet = new THREE.Mesh(rivetGeo, brassMat);
         rivet.position.set(sx * (matW / 2 - 0.28), 0.04, sz * (matD / 2 - 0.28));
         scene.add(rivet);
+      }
+    }
+
+    // Stitched border around the desk mat
+    const stitchMat = new THREE.MeshStandardMaterial({ color: look.stitch, roughness: 0.6 });
+    for (const [n, span, fixed, alongX] of [
+      [34, matW - 0.3, matD / 2 - 0.13, true],
+      [28, matD - 0.3, matW / 2 - 0.13, false],
+    ] as Array<[number, number, number, boolean]>) {
+      const geo = new THREE.BoxGeometry(alongX ? (span / n) * 0.55 : 0.035, 0.012, alongX ? 0.035 : (span / n) * 0.55);
+      for (let i = 0; i < n; i++) {
+        for (const side of [-1, 1]) {
+          const stitch = new THREE.Mesh(geo, stitchMat);
+          const at = -span / 2 + ((i + 0.5) * span) / n;
+          stitch.position.set(alongX ? at : side * fixed, 0.026, alongX ? side * fixed : at);
+          scene.add(stitch);
+        }
       }
     }
 
@@ -341,7 +430,7 @@ export function CodenamesBoard3D({
     const cardMeshes: THREE.Mesh[] = [];
     const flipAnims = new Map<number, { progress: number; targetKind: 'red' | 'blue' | 'green' | 'neutral' | 'assassin'; word: string; swapped: boolean }>();
 
-    const cardGeo = new THREE.BoxGeometry(CARD_W, 0.13, CARD_H);
+    const cardGeo = new THREE.BoxGeometry(CARD_W, 0.075, CARD_H);
 
     const rebuildCards = (next: CodenamesState) => {
       while (cardsGroup.children.length > 0) cardsGroup.remove(cardsGroup.children[0]);
@@ -367,12 +456,14 @@ export function CodenamesBoard3D({
         const sideMat = new THREE.MeshStandardMaterial({ color: '#a89678', roughness: 0.62 });
         const topMat = new THREE.MeshPhysicalMaterial({
           map: topTex,
-          roughness: 0.34,
-          clearcoat: next.revealed[i] ? 0.55 : 0.2,
+          roughness: 0.92,
+          specularIntensity: 0.35, // uncoated card: no glare across the words
+          clearcoat: next.revealed[i] ? 0.15 : 0,
           clearcoatRoughness: 0.22,
         });
         const mesh = new THREE.Mesh(cardGeo, [sideMat, sideMat, topMat, topMat, sideMat, sideMat]);
         mesh.position.set(x, 0.09, z);
+        mesh.rotation.y = Math.sin(i * 7.13) * 0.022; // laid out by hand
         mesh.castShadow = true;
         mesh.receiveShadow = true;
         mesh.userData = { index: i };
@@ -412,6 +503,10 @@ export function CodenamesBoard3D({
           hoverIdx = hits.length > 0 ? (hits[0].object.userData.index as number) : null;
         },
         onTap: (x, y) => {
+          const cur = stateRef.current;
+          const tIdx = cur.currentTeam === 'red' ? 0 : 1;
+          const guesserIdx = cur.mode === 'duet' ? 1 - tIdx : tIdx;
+          if ((cur.clue || cur.suddenDeath) && Boolean(players?.[guesserIdx]?.isBot)) return;
           raycaster.setFromCamera(new THREE.Vector2(x, y), camera);
           const hits = raycaster.intersectObjects(cardMeshes);
           if (hits.length > 0) {
@@ -523,7 +618,12 @@ export function CodenamesBoard3D({
                   : 'border-[#332E42] bg-[#1C1924]'
               }`}
             >
-              <div className="text-[11px] font-bold text-red-300">Red Team</div>
+              <div className="flex items-center justify-between text-[11px] font-bold text-red-300">
+                <span>Red Team</span>
+                {isSeatBot(0) && (
+                  <span className="rounded bg-sky-500/20 px-1 text-[9px] text-sky-300">BOT</span>
+                )}
+              </div>
               <div className="text-2xl font-bold text-[#FAF6F0]">{rem.red} left</div>
             </div>
             <div
@@ -533,7 +633,12 @@ export function CodenamesBoard3D({
                   : 'border-[#332E42] bg-[#1C1924]'
               }`}
             >
-              <div className="text-[11px] font-bold text-blue-300">Blue Team</div>
+              <div className="flex items-center justify-between text-[11px] font-bold text-blue-300">
+                <span>Blue Team</span>
+                {isSeatBot(1) && (
+                  <span className="rounded bg-sky-500/20 px-1 text-[9px] text-sky-300">BOT</span>
+                )}
+              </div>
               <div className="text-2xl font-bold text-[#FAF6F0]">{rem.blue} left</div>
             </div>
           </div>
@@ -547,6 +652,15 @@ export function CodenamesBoard3D({
               <div className="text-[11px] font-bold text-amber-300">Timer Tokens</div>
               <div className="text-2xl font-bold text-[#FAF6F0]">{state.timerTokens}</div>
             </div>
+          </div>
+        )}
+
+        {(botGivingClue || botGuessing) && (
+          <div className="flex items-center justify-center gap-1.5 rounded-2xl border border-sky-400/40 bg-sky-500/15 px-3 py-2 text-xs font-semibold text-sky-200">
+            <Bot className="h-3.5 w-3.5" />
+            {botGivingClue
+              ? `${playerNames[activeGiverIdx] ?? 'Bot'} is crafting a clue…`
+              : `${playerNames[activeGuesserIdx] ?? 'Bot'} is scanning the grid…`}
           </div>
         )}
 
@@ -588,10 +702,20 @@ export function CodenamesBoard3D({
         </div>
 
         {/* Clue Entry Form */}
-        {!state.winner && !state.clue && !state.suddenDeath && (
+        {!state.winner && !state.clue && !state.suddenDeath && !botGivingClue && (
           <form onSubmit={handleSubmitClue} className="space-y-2 rounded-2xl border border-[#332E42] bg-[#1C1924] p-3">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-[#A69EB5]">
-              Give the clue
+            <div className="flex items-center justify-between">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-[#A69EB5]">
+                Give the clue
+              </div>
+              <button
+                type="button"
+                onClick={handleAskAiClue}
+                className="inline-flex items-center gap-1 rounded-lg border border-sky-400/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-200 hover:bg-sky-500/25"
+              >
+                <Sparkles className="h-3 w-3" />
+                AI Clue
+              </button>
             </div>
             <div className="flex gap-1.5">
               <input

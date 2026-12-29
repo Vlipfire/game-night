@@ -1,5 +1,5 @@
 import { ArrowLeftRight, Castle, Dices, Home, RotateCcw, Route } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import {
   ALL_RESOURCES,
@@ -16,135 +16,183 @@ import {
   placeRoad,
   placeSettlement,
   rollSettlersDice,
-  SETTLERS_WIN_VP,
+  SETTLER_EDITIONS,
+  stepSettlersBot,
   tradeWithBank,
+  trainKnight,
+  isShipEdge,
+  KNIGHT_COST,
   upgradeToCity,
-  type HexTerrain,
   type ResourceType,
+  type SettlerEdition,
   type SettlerState,
 } from '@shared/games/islandSettlers';
+import type { ArcadePlayer } from '@shared/games/players';
 import { SettlersResourceCard } from '../components/TabletopCards';
 import type { ArcadeGameResult } from './Connect4Board3D';
+import type { SettlersTheme } from './gameThemes';
+import { bakeShore, createSeaMaterial } from './miniatures';
+import { createWoodPbr } from './pbrTextures';
+import { GROUND_Y, ROBBER_SPOT, buildIsland } from './settlersTerrain';
 import {
   applyCrispTexture,
   attachOrbitController,
   create3DDieMesh,
   createChitTexture,
+  createContactShadowMesh,
   createSparkleSystem,
   createTabletopScene,
   getDieEulerForValue,
   type CameraPreset,
   type OrbitController,
+  type StudioTheme,
 } from './sceneUtils';
 import { sfx } from './soundFx';
-
-import type { ArcadePlayer } from '@shared/games/players';
 
 interface SettlersBoard3DProps {
   players: ArcadePlayer[];
   cameraPreset: CameraPreset;
+  edition?: SettlerEdition;
+  theme?: SettlersTheme;
   onFinish: (result: ArcadeGameResult) => void;
   resetToken: number;
 }
 
 type BuildMode = 'road' | 'settlement' | 'city' | null;
 
-const TERRAIN_COLOR: Record<HexTerrain, string> = {
-  wood: '#2f6d3a',
-  brick: '#b45339',
-  sheep: '#86c25b',
-  wheat: '#e4b73e',
-  ore: '#6b7280',
-  desert: '#d6be8f',
+const RESOURCE_META: Record<ResourceType, { label: string; emoji: string }> = {
+  wood: { label: 'Wood', emoji: '🌲' },
+  brick: { label: 'Brick', emoji: '🧱' },
+  sheep: { label: 'Sheep', emoji: '🐑' },
+  wheat: { label: 'Wheat', emoji: '🌾' },
+  ore: { label: 'Ore', emoji: '⛰️' },
 };
 
-const RESOURCE_META: Record<ResourceType, { label: string; emoji: string; pill: string }> = {
-  wood: { label: 'Wood', emoji: '🌲', pill: 'bg-green-900/50 border-green-500/40 text-green-200' },
-  brick: { label: 'Brick', emoji: '🧱', pill: 'bg-orange-900/50 border-orange-500/40 text-orange-200' },
-  sheep: { label: 'Sheep', emoji: '🐑', pill: 'bg-lime-900/50 border-lime-500/40 text-lime-200' },
-  wheat: { label: 'Wheat', emoji: '🌾', pill: 'bg-amber-900/50 border-amber-500/40 text-amber-200' },
-  ore: { label: 'Ore', emoji: '⛰️', pill: 'bg-slate-700/60 border-slate-400/40 text-slate-200' },
-};
-
-function createTerrainTopTexture(terrain: HexTerrain): THREE.CanvasTexture {
-  const size = 256;
-  const c = document.createElement('canvas');
-  c.width = size;
-  c.height = size;
-  const ctx = c.getContext('2d')!;
-  const base = TERRAIN_COLOR[terrain];
-  ctx.fillStyle = base;
-  ctx.fillRect(0, 0, size, size);
-
-  if (terrain === 'wheat') {
-    // Golden crop furrows
-    ctx.strokeStyle = 'rgba(180,120,20,0.4)';
-    ctx.lineWidth = 8;
-    for (let y = 16; y < size; y += 22) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(size, y + 6);
-      ctx.stroke();
-    }
-  } else if (terrain === 'desert') {
-    // Wind-rippled sand dunes
-    ctx.strokeStyle = 'rgba(166,130,78,0.35)';
-    ctx.lineWidth = 6;
-    for (let y = 20; y < size; y += 28) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.quadraticCurveTo(size / 2, y + 14, size, y);
-      ctx.stroke();
-    }
-  } else {
-    // Organic speckled biome texture
-    for (let i = 0; i < 160; i++) {
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.09)' : 'rgba(0,0,0,0.1)';
-      const r = 4 + Math.random() * 14;
-      ctx.beginPath();
-      ctx.arc(Math.random() * size, Math.random() * size, r, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+function createShipMesh(colorHex: string): THREE.Group {
+  const g = new THREE.Group();
+  const paint = new THREE.MeshPhysicalMaterial({ color: colorHex, roughness: 0.3, clearcoat: 0.6 });
+  const wood = new THREE.MeshStandardMaterial({ color: '#6b4423', roughness: 0.8 });
+  const hull = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.08, 0.56, 14, 1, false, 0, Math.PI), paint);
+  hull.rotation.z = Math.PI / 2;
+  hull.rotation.x = Math.PI / 2;
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.035, 0.22), wood);
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.02, 0.46, 8), wood);
+  mast.position.y = 0.23;
+  const sailShape = new THREE.Shape();
+  sailShape.moveTo(0.02, 0.06);
+  sailShape.quadraticCurveTo(0.3, 0.16, 0.02, 0.44);
+  const sail = new THREE.Mesh(
+    new THREE.ShapeGeometry(sailShape),
+    new THREE.MeshStandardMaterial({ color: '#f4ead6', roughness: 0.9, side: THREE.DoubleSide }),
+  );
+  const flag = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.065, 0.012), paint);
+  flag.position.set(-0.06, 0.45, 0);
+  g.add(hull, deck, mast, sail, flag);
+  g.traverse((o) => (o.castShadow = true));
+  return g;
 }
 
 function createSettlementMesh(colorHex: string, isCity: boolean): THREE.Group {
   const g = new THREE.Group();
-  const mat = new THREE.MeshPhysicalMaterial({
+  const wallMat = new THREE.MeshPhysicalMaterial({
     color: colorHex,
-    roughness: 0.25,
-    metalness: 0.2,
-    clearcoat: 0.65,
+    roughness: 0.24,
+    metalness: 0.18,
+    clearcoat: 0.72,
+    clearcoatRoughness: 0.14,
   });
-  const stoneMat = new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.85 });
+  const roofMat = new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color(colorHex).multiplyScalar(0.72),
+    roughness: 0.35,
+    metalness: 0.15,
+    clearcoat: 0.4,
+  });
+  const stoneMat = new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.88, metalness: 0.06 });
+  const timberMat = new THREE.MeshStandardMaterial({ color: '#4a2e1d', roughness: 0.82 });
+  const windowMat = new THREE.MeshStandardMaterial({
+    color: '#fef08a',
+    emissive: '#f59e0b',
+    emissiveIntensity: 0.9,
+    roughness: 0.2,
+  });
+
   if (!isCity) {
-    const pad = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.05, 0.28), stoneMat);
-    pad.position.y = 0.025;
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.2, 0.22), mat);
-    body.position.y = 0.14;
+    // Stone plinth
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.06, 0.31), stoneMat);
+    pad.position.y = 0.03;
+    pad.receiveShadow = true;
+    // Timber-framed house body
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.21, 0.23), wallMat);
+    body.position.y = 0.16;
     body.castShadow = true;
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.19, 4), mat);
-    roof.rotation.y = Math.PI / 4;
+    // Corner beam accents
+    const beamL = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.22, 0.245), timberMat);
+    beamL.position.set(-0.135, 0.16, 0);
+    const beamR = beamL.clone();
+    beamR.position.x = 0.135;
+    // Pitched overhanging gable roof (prism via extruded triangle)
+    const rShape = new THREE.Shape();
+    rShape.moveTo(-0.19, 0);
+    rShape.lineTo(0.19, 0);
+    rShape.lineTo(0, 0.17);
+    rShape.closePath();
+    const rGeo = new THREE.ExtrudeGeometry(rShape, {
+      depth: 0.29,
+      bevelEnabled: true,
+      bevelThickness: 0.012,
+      bevelSize: 0.01,
+      bevelSegments: 2,
+    });
+    rGeo.center();
+    const roof = new THREE.Mesh(rGeo, roofMat);
     roof.position.y = 0.33;
     roof.castShadow = true;
-    g.add(pad, body, roof);
+    // Miniature chimney
+    const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.12, 0.055), stoneMat);
+    chimney.position.set(0.08, 0.4, -0.06);
+    chimney.castShadow = true;
+    // Warm glowing door/window
+    const win = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.015), windowMat);
+    win.position.set(-0.05, 0.18, 0.118);
+    g.add(pad, body, beamL, beamR, roof, chimney, win);
   } else {
-    const pad = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.06, 0.32), stoneMat);
-    pad.position.y = 0.03;
-    const base = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.24, 0.26), mat);
-    base.position.y = 0.16;
-    base.castShadow = true;
-    const tower = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.46, 0.24), mat);
-    tower.position.set(0.08, 0.28, 0);
+    // Stone fortress plinth
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.07, 0.36), stoneMat);
+    pad.position.y = 0.035;
+    pad.receiveShadow = true;
+    // Main hall keep
+    const hall = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.26, 0.28), wallMat);
+    hall.position.y = 0.19;
+    hall.castShadow = true;
+    // Tall main tower
+    const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.125, 0.14, 0.52, 16), wallMat);
+    tower.position.set(0.1, 0.33, 0);
     tower.castShadow = true;
-    const spire = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.24, 4), mat);
-    spire.rotation.y = Math.PI / 4;
-    spire.position.set(0.08, 0.62, 0);
-    spire.castShadow = true;
-    g.add(pad, base, tower, spire);
+    // Secondary flanking turret
+    const turret = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.095, 0.38, 12), wallMat);
+    turret.position.set(-0.13, 0.26, -0.04);
+    turret.castShadow = true;
+    // Crenellations on main tower
+    const battlementGeo = new THREE.BoxGeometry(0.05, 0.06, 0.05);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const b = new THREE.Mesh(battlementGeo, stoneMat);
+      b.position.set(0.1 + Math.cos(a) * 0.11, 0.61, Math.sin(a) * 0.11);
+      g.add(b);
+    }
+    // Conical spires
+    const spireMain = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.28, 16), roofMat);
+    spireMain.position.set(0.1, 0.75, 0);
+    spireMain.castShadow = true;
+    const spireSub = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.2, 12), roofMat);
+    spireSub.position.set(-0.13, 0.55, -0.04);
+    spireSub.castShadow = true;
+    // Warm arched windows
+    const win1 = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.09, 0.02), windowMat);
+    win1.position.set(0.1, 0.44, 0.128);
+    const win2 = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, 0.02), windowMat);
+    win2.position.set(-0.08, 0.2, 0.145);
+    g.add(pad, hall, tower, turret, spireMain, spireSub, win1, win2);
   }
   return g;
 }
@@ -152,13 +200,15 @@ function createSettlementMesh(colorHex: string, isCity: boolean): THREE.Group {
 export function SettlersBoard3D({
   players,
   cameraPreset,
+  edition = 'classic',
+  theme = 'classic',
   onFinish,
   resetToken,
 }: SettlersBoard3DProps) {
   const playerNames = players.map((p) => p.name);
   const containerRef = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<SettlerState>(() =>
-    createSettlersState(Math.random, Date.now(), players.length),
+    createSettlersState(Math.random, Date.now(), players.length, edition),
   );
   const [buildMode, setBuildMode] = useState<BuildMode>(null);
   const [tradeOpen, setTradeOpen] = useState(false);
@@ -184,17 +234,17 @@ export function SettlersBoard3D({
     sfx.victory();
     const mins = Math.max(1, Math.round((Date.now() - next.startedAt) / 60000));
     onFinish({
-      gameTitle: 'Island Settlers (3D)',
-      outcome: next.winner === 0 ? 'player1' : 'player2',
+      gameTitle: `Island Settlers (${SETTLER_EDITIONS[next.edition].name})`,
+      outcome: next.winner === 0 ? 'player1' : next.winner === 1 ? 'player2' : 'tie',
       scorePlayer1: getPlayerVP(next, 0),
       scorePlayer2: getPlayerVP(next, 1),
       durationMinutes: mins,
-      note: `Reached ${getPlayerVP(next, next.winner)} VP on the island!`,
+      note: `${playerNames[next.winner] ?? `Player ${next.winner + 1}`} reached ${getPlayerVP(next, next.winner)} VP on ${SETTLER_EDITIONS[next.edition].name}!`,
     });
   }
 
   useEffect(() => {
-    const fresh = createSettlersState(Math.random, Date.now(), players.length);
+    const fresh = createSettlersState(Math.random, Date.now(), players.length, edition);
     finishedReportedRef.current = false;
     setState(fresh);
     setBuildMode(null);
@@ -202,20 +252,20 @@ export function SettlersBoard3D({
     sceneApiRef.current?.rebuildIsland(fresh);
     sceneApiRef.current?.rebuildPieces(fresh, null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [resetToken, players.length]);
+  }, [resetToken, players.length, edition]);
 
   useEffect(() => {
     if (!orbitRef.current) return;
     if (cameraPreset === 'top') {
-      orbitRef.current.setPreset({ theta: 0, phi: 0.16, radius: 13.5, target: new THREE.Vector3(0, 0, 0) });
+      orbitRef.current.setPreset({ theta: 0, phi: 0.16, radius: 13.5 * (edition === 'voyage' || edition === 'grand' ? 1.3 : 1), target: new THREE.Vector3(0, 0, 0) });
     } else if (cameraPreset === 'p1') {
-      orbitRef.current.setPreset({ theta: 0, phi: 0.85, radius: 11.8, target: new THREE.Vector3(0, 0, 0) });
+      orbitRef.current.setPreset({ theta: 0, phi: 0.85, radius: 11.8 * (edition === 'voyage' || edition === 'grand' ? 1.3 : 1), target: new THREE.Vector3(0, 0, 0) });
     } else if (cameraPreset === 'p2') {
-      orbitRef.current.setPreset({ theta: Math.PI, phi: 0.85, radius: 11.8, target: new THREE.Vector3(0, 0, 0) });
+      orbitRef.current.setPreset({ theta: Math.PI, phi: 0.85, radius: 11.8 * (edition === 'voyage' || edition === 'grand' ? 1.3 : 1), target: new THREE.Vector3(0, 0, 0) });
     } else {
-      orbitRef.current.setPreset({ theta: 0.35, phi: 0.78, radius: 12.8, target: new THREE.Vector3(0, 0, 0) });
+      orbitRef.current.setPreset({ theta: 0.35, phi: 0.78, radius: 12.8 * (edition === 'voyage' || edition === 'grand' ? 1.3 : 1), target: new THREE.Vector3(0, 0, 0) });
     }
-  }, [cameraPreset]);
+  }, [cameraPreset, edition]);
 
   useEffect(() => {
     sceneApiRef.current?.rebuildPieces(state, buildMode);
@@ -231,7 +281,35 @@ export function SettlersBoard3D({
     const next = rollSettlersDice(cur, d1, d2, playerNames);
     setState(next);
     setBuildMode(null);
+    reportIfFinished(next);
   }
+
+  const isBotTurn = state.phase !== 'finished' && Boolean(players[state.currentPlayer]?.isBot);
+
+  useEffect(() => {
+    if (!isBotTurn) return;
+    const timer = window.setTimeout(() => {
+      const cur = stateRef.current;
+      if (cur.phase === 'finished' || !players[cur.currentPlayer]?.isBot) return;
+      const { next, rolledDice } = stepSettlersBot(cur, playerNames);
+      if (rolledDice) {
+        sfx.dice();
+        sceneApiRef.current?.rollDiceVisual(rolledDice[0], rolledDice[1]);
+      } else if (cur.phase === 'move_robber' && next.phase === 'build') {
+        sfx.discDrop();
+      } else if (next.log[0] !== cur.log[0] && next.log[0]?.includes('traded')) {
+        sfx.cash();
+      } else if (next.phase === cur.phase && next.currentPlayer === cur.currentPlayer) {
+        sfx.build();
+      }
+      setBuildMode(null);
+      setTradeOpen(false);
+      setState(next);
+      reportIfFinished(next);
+    }, 640);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isBotTurn, state.phase, state.currentPlayer, state.turns, state.setupStep, state.log.length]);
 
   function handleTapVertex(vertexId: number) {
     const cur = stateRef.current;
@@ -302,7 +380,7 @@ export function SettlersBoard3D({
   }
 
   function handleRestart() {
-    const fresh = createSettlersState();
+    const fresh = createSettlersState(Math.random, Date.now(), players.length, edition);
     finishedReportedRef.current = false;
     setState(fresh);
     setBuildMode(null);
@@ -315,48 +393,72 @@ export function SettlersBoard3D({
     const container = containerRef.current;
     if (!container) return;
 
-    const ctx = createTabletopScene(container);
+    const studioTheme: StudioTheme =
+      theme === 'volcanic' || edition === 'volcano'
+        ? 'volcanic'
+        : edition === 'seafarers' || theme === 'golden_hour'
+          ? 'coastal'
+          : 'walnut';
+
+    const k = edition === 'voyage' || edition === 'grand' ? 1.34 : 1; // larger maps
+    const ctx = createTabletopScene(container, studioTheme, true, 7.9 * k, 'settlers');
     const { scene, camera, renderer } = ctx;
 
-    // Layered deep ocean + shallow turquoise coastal shelf + wooden harbors
-    const ocean = new THREE.Mesh(
-      new THREE.CylinderGeometry(7.35, 7.55, 0.24, 64),
-      new THREE.MeshPhysicalMaterial({
-        color: '#0c4a6e',
-        roughness: 0.14,
-        metalness: 0.22,
-        clearcoat: 0.85,
-        clearcoatRoughness: 0.1,
-      }),
-    );
-    ocean.position.y = -0.1;
+    // Ground contact shadow beneath the island basin
+    scene.add(createContactShadowMesh(8.2 * k, 0.58));
+
+    // Lit, reflective sea with ripples and shore foam
+    const oceanPalette =
+      theme === 'volcanic' || edition === 'volcano'
+        ? { deepColor: '#0b2230', shallowColor: '#2a6472' }
+        : theme === 'golden_hour'
+          ? { deepColor: '#0a2a3a', shallowColor: '#2b8a86' }
+          : { deepColor: '#062638', shallowColor: '#1f8791' };
+
+    const seaExtent = 7.6 * k;
+    const sea = createSeaMaterial({
+      shore: bakeShore(() => 4, seaExtent, 4),
+      extent: seaExtent,
+      deep: oceanPalette.deepColor,
+      shallow: oceanPalette.shallowColor,
+    });
+    const ocean = new THREE.Mesh(new THREE.CircleGeometry(7.5 * k, 96), sea.material);
+    ocean.rotation.x = -Math.PI / 2;
+    ocean.position.y = 0.13;
     ocean.receiveShadow = true;
+    ocean.raycast = () => {};
     scene.add(ocean);
 
-    const coastalShelf = new THREE.Mesh(
-      new THREE.CylinderGeometry(5.55, 5.75, 0.08, 6),
-      new THREE.MeshStandardMaterial({ color: '#0e7490', roughness: 0.3, transparent: true, opacity: 0.65 }),
+    // Carved wooden harbor bezel + brushed brass outer compass ring
+    const frameWood = createWoodPbr('#593824', '#2b180e', 0.42, 256);
+    const oceanBezel = new THREE.Mesh(
+      new THREE.TorusGeometry(7.62 * k, 0.24, 20, 128),
+      new THREE.MeshStandardMaterial({
+        map: frameWood.map,
+        bumpMap: frameWood.bumpMap,
+        bumpScale: 0.02,
+        roughnessMap: frameWood.roughnessMap,
+        roughness: 0.72,
+      }),
     );
-    coastalShelf.position.y = 0.0;
-    scene.add(coastalShelf);
+    oceanBezel.rotation.x = Math.PI / 2;
+    oceanBezel.position.y = 0.06;
+    oceanBezel.castShadow = true;
+    oceanBezel.receiveShadow = true;
+    scene.add(oceanBezel);
 
-    const oceanRim = new THREE.Mesh(
-      new THREE.TorusGeometry(7.35, 0.11, 12, 64),
-      new THREE.MeshStandardMaterial({ color: '#d4a351', metalness: 0.82, roughness: 0.25 }),
+    const brassTrim = new THREE.Mesh(
+      new THREE.TorusGeometry(7.4 * k, 0.045, 14, 128),
+      new THREE.MeshPhysicalMaterial({
+        color: '#d4a351',
+        metalness: 0.9,
+        roughness: 0.18,
+        clearcoat: 0.6,
+      }),
     );
-    oceanRim.rotation.x = Math.PI / 2;
-    oceanRim.position.y = 0.02;
-    scene.add(oceanRim);
-
-    const dockMat = new THREE.MeshStandardMaterial({ color: '#7c4a2b', roughness: 0.72 });
-    for (let i = 0; i < 6; i++) {
-      const ang = (i * Math.PI) / 3 + 0.15;
-      const dock = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.08, 0.32), dockMat);
-      dock.position.set(Math.cos(ang) * 5.2, 0.08, Math.sin(ang) * 5.2);
-      dock.rotation.y = -ang;
-      dock.castShadow = true;
-      scene.add(dock);
-    }
+    brassTrim.rotation.x = Math.PI / 2;
+    brassTrim.position.y = 0.15;
+    scene.add(brassTrim);
 
     const sparkles = createSparkleSystem(scene);
 
@@ -368,111 +470,75 @@ export function SettlersBoard3D({
     const hexHitTargets: THREE.Mesh[] = [];
     const vertexHitTargets: THREE.Mesh[] = [];
     const edgeHitTargets: THREE.Mesh[] = [];
+    const lavaGlowMeshes: THREE.Mesh[] = [];
 
-    // Twin 3D dice resting off the coast
-    const die1 = create3DDieMesh(0.56);
-    const die2 = create3DDieMesh(0.56);
-    const d1Rest = new THREE.Vector3(5.6, 0.3, -1.0);
-    const d2Rest = new THREE.Vector3(5.6, 0.3, 0.2);
+    // High-poly beveled casino dice resting off the coast
+    const die1 = create3DDieMesh(0.58);
+    const die2 = create3DDieMesh(0.58);
+    const d1Rest = new THREE.Vector3(5.65 * k * 1.08, 0.42, -0.95);
+    const d2Rest = new THREE.Vector3(5.65 * k * 1.08, 0.42, 0.25);
     die1.position.copy(d1Rest);
     die2.position.copy(d2Rest);
     scene.add(die1, die2);
 
-    let robberMesh: THREE.Mesh | null = null;
+    let robberMesh: THREE.Object3D | null = null;
     let diceAnim: { elapsed: number; dur: number; e1: THREE.Euler; e2: THREE.Euler } | null = null;
+    let volcanoLight: THREE.PointLight | null = null;
 
-    // Build Hex Island geometry
-    const hexGeo = new THREE.CylinderGeometry(HEX_SIZE * 0.96, HEX_SIZE * 0.99, 0.36, 6);
-    const chitGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.06, 24);
+    const chitGeo = new THREE.CylinderGeometry(0.29, 0.315, 0.075, 40);
+    const lavaMat = new THREE.MeshStandardMaterial({
+      color: '#fb923c',
+      emissive: '#f97316',
+      emissiveIntensity: 1.6,
+      roughness: 0.25,
+    });
 
     const rebuildIsland = (next: SettlerState) => {
       while (islandGroup.children.length > 0) islandGroup.remove(islandGroup.children[0]);
       hexHitTargets.length = 0;
+      lavaGlowMeshes.length = 0;
+      if (volcanoLight) {
+        scene.remove(volcanoLight);
+        volcanoLight = null;
+      }
+
+      const island = buildIsland(next, seaExtent);
+      islandGroup.add(island.group);
+      hexHitTargets.push(...island.tiles);
+      sea.setShore(island.shore);
 
       for (const hex of next.hexes) {
-        const topTex = applyCrispTexture(createTerrainTopTexture(hex.terrain), renderer);
-        const sideMat = new THREE.MeshStandardMaterial({ color: '#5c4b3b', roughness: 0.82 });
-        const topMat = new THREE.MeshStandardMaterial({ map: topTex, roughness: 0.74 });
-        const tile = new THREE.Mesh(hexGeo, [sideMat, topMat, sideMat]);
-        tile.position.set(hex.x, 0.16, hex.z);
-        tile.castShadow = true;
-        tile.receiveShadow = true;
-        tile.userData = { kind: 'hex', hexId: hex.id };
-        islandGroup.add(tile);
-        hexHitTargets.push(tile);
-
-        // Rich miniature 3D biome dioramas
-        if (hex.terrain === 'wood') {
-          const trunkMat = new THREE.MeshStandardMaterial({ color: '#5c3a21', roughness: 0.85 });
-          const foliageDark = new THREE.MeshStandardMaterial({ color: '#14532d', roughness: 0.78 });
-          const foliageMid = new THREE.MeshStandardMaterial({ color: '#166534', roughness: 0.74 });
-          for (const [ox, oz, sc] of [[-0.48, -0.28, 1.0], [0.46, -0.22, 0.88], [0.08, 0.48, 0.95]]) {
-            const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.18 * sc, 6), trunkMat);
-            trunk.position.set(hex.x + ox, 0.42, hex.z + oz);
-            const c1 = new THREE.Mesh(new THREE.ConeGeometry(0.18 * sc, 0.28 * sc, 6), foliageDark);
-            c1.position.set(hex.x + ox, 0.54, hex.z + oz);
-            c1.castShadow = true;
-            const c2 = new THREE.Mesh(new THREE.ConeGeometry(0.13 * sc, 0.24 * sc, 6), foliageMid);
-            c2.position.set(hex.x + ox, 0.68, hex.z + oz);
-            c2.castShadow = true;
-            islandGroup.add(trunk, c1, c2);
+        const topY = GROUND_Y;
+        if (hex.terrain === 'volcano') {
+          const pool = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.05, 32), lavaMat);
+          pool.position.set(hex.x, topY + 0.72, hex.z);
+          islandGroup.add(pool);
+          lavaGlowMeshes.push(pool);
+          // Lava finds its way down the slopes in thin, wandering streams
+          for (let i = 0; i < 5; i++) {
+            const ang = (i * Math.PI * 2) / 5 + 0.5;
+            const pts = Array.from({ length: 9 }, (_, j) => {
+              const r = 0.27 + j * 0.068;
+              const a = ang + Math.sin(j * 1.7 + i) * 0.13;
+              return new THREE.Vector3(hex.x + Math.cos(a) * r, topY + 0.735 * (1 - Math.max(0, (r - 0.26) / 0.62)) + 0.03, hex.z + Math.sin(a) * r);
+            });
+            const stream = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 24, 0.02, 6), lavaMat);
+            islandGroup.add(stream);
+            lavaGlowMeshes.push(stream);
           }
-        } else if (hex.terrain === 'ore') {
-          const rockMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.86 });
-          const snowMat = new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.6 });
-          const peak1 = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.62, 5), rockMat);
-          peak1.position.set(hex.x - 0.36, 0.64, hex.z - 0.28);
-          peak1.castShadow = true;
-          const cap1 = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.22, 5), snowMat);
-          cap1.position.set(hex.x - 0.36, 0.84, hex.z - 0.28);
-          const peak2 = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.42, 5), rockMat);
-          peak2.position.set(hex.x + 0.42, 0.52, hex.z + 0.26);
-          peak2.castShadow = true;
-          islandGroup.add(peak1, cap1, peak2);
-        } else if (hex.terrain === 'brick') {
-          const hillMat = new THREE.MeshStandardMaterial({ color: '#9a3412', roughness: 0.8 });
-          const clayMat = new THREE.MeshStandardMaterial({ color: '#c2410c', roughness: 0.78 });
-          const h1 = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.34, 0.2, 6), hillMat);
-          h1.position.set(hex.x + 0.38, 0.42, hex.z + 0.3);
-          h1.castShadow = true;
-          const h2 = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 0.14, 6), clayMat);
-          h2.position.set(hex.x - 0.42, 0.39, hex.z - 0.26);
-          islandGroup.add(h1, h2);
-        } else if (hex.terrain === 'wheat') {
-          const baleMat = new THREE.MeshStandardMaterial({ color: '#eab308', roughness: 0.78 });
-          for (const [ox, oz] of [[-0.4, 0.32], [0.42, -0.3]]) {
-            const bale = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.24, 10), baleMat);
-            bale.rotation.z = Math.PI / 2;
-            bale.position.set(hex.x + ox, 0.41, hex.z + oz);
-            bale.castShadow = true;
-            islandGroup.add(bale);
-          }
-        } else if (hex.terrain === 'sheep') {
-          const woolMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.9 });
-          for (const [ox, oz] of [[-0.42, 0.3], [-0.28, 0.42], [0.4, -0.28]]) {
-            const sheep = new THREE.Mesh(new THREE.SphereGeometry(0.085, 10, 8), woolMat);
-            sheep.scale.set(1.2, 0.9, 0.9);
-            sheep.position.set(hex.x + ox, 0.4, hex.z + oz);
-            sheep.castShadow = true;
-            islandGroup.add(sheep);
-          }
-        } else if (hex.terrain === 'desert') {
-          const cactusMat = new THREE.MeshStandardMaterial({ color: '#15803d', roughness: 0.75 });
-          const cStem = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.36, 8), cactusMat);
-          cStem.position.set(hex.x + 0.44, 0.5, hex.z + 0.3);
-          const cArm = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, 0.14, 6), cactusMat);
-          cArm.rotation.z = Math.PI / 2;
-          cArm.position.set(hex.x + 0.52, 0.54, hex.z + 0.3);
-          islandGroup.add(cStem, cArm);
+          volcanoLight = new THREE.PointLight('#fb7a2c', 5.5, 6.5, 1.4);
+          volcanoLight.position.set(hex.x, topY + 1.35, hex.z);
+          scene.add(volcanoLight);
         }
 
         if (hex.number !== null) {
           const chitTex = applyCrispTexture(createChitTexture(hex.number), renderer);
+          const chitSide = new THREE.MeshStandardMaterial({ color: '#d6c6a8', roughness: 0.55 });
           const chit = new THREE.Mesh(
             chitGeo,
-            new THREE.MeshStandardMaterial({ map: chitTex, roughness: 0.42 }),
+            [chitSide, new THREE.MeshStandardMaterial({ map: chitTex, roughness: 0.38 }), chitSide],
           );
-          chit.position.set(hex.x, 0.37, hex.z);
+          chit.position.set(hex.x, hex.terrain === 'volcano' ? topY + 0.8 : topY + 0.03, hex.z);
           chit.castShadow = true;
           chit.userData = { kind: 'hex', hexId: hex.id };
           islandGroup.add(chit);
@@ -480,56 +546,71 @@ export function SettlersBoard3D({
         }
       }
 
-      // Sculpted obsidian hooded Robber statue + crimson warning base ring
+      // 32-segment lathe-turned hooded obsidian Robber + pulsing crimson warning ring
       const robberGroup = new THREE.Group();
       const body = new THREE.Mesh(
         new THREE.LatheGeometry(
           [
             new THREE.Vector2(0, 0),
-            new THREE.Vector2(0.2, 0),
-            new THREE.Vector2(0.18, 0.08),
-            new THREE.Vector2(0.12, 0.32),
-            new THREE.Vector2(0.15, 0.42),
-            new THREE.Vector2(0.11, 0.58),
-            new THREE.Vector2(0, 0.64),
+            new THREE.Vector2(0.21, 0),
+            new THREE.Vector2(0.19, 0.09),
+            new THREE.Vector2(0.125, 0.34),
+            new THREE.Vector2(0.155, 0.44),
+            new THREE.Vector2(0.115, 0.6),
+            new THREE.Vector2(0.04, 0.67),
+            new THREE.Vector2(0, 0.69),
           ],
-          18,
+          32,
         ),
-        new THREE.MeshPhysicalMaterial({ color: '#18181b', roughness: 0.22, metalness: 0.38, clearcoat: 0.7 }),
+        new THREE.MeshPhysicalMaterial({
+          color: '#18181b',
+          roughness: 0.18,
+          metalness: 0.42,
+          clearcoat: 0.85,
+        }),
       );
       body.castShadow = true;
       const dangerRing = new THREE.Mesh(
-        new THREE.TorusGeometry(0.22, 0.03, 10, 24),
-        new THREE.MeshStandardMaterial({ color: '#ef4444', emissive: '#dc2626', emissiveIntensity: 0.9 }),
+        new THREE.TorusGeometry(0.23, 0.032, 14, 32),
+        new THREE.MeshStandardMaterial({ color: '#ef4444', emissive: '#dc2626', emissiveIntensity: 1.0 }),
       );
       dangerRing.rotation.x = Math.PI / 2;
-      dangerRing.position.y = 0.03;
+      dangerRing.position.y = 0.035;
       robberGroup.add(body, dangerRing);
-      robberMesh = robberGroup as unknown as THREE.Mesh;
+      robberMesh = robberGroup;
       const rHex = next.hexes[next.robberHexId];
-      // Offset slightly on numbered hexes so the number chit remains readable!
-      const rx = rHex.x + (rHex.number !== null ? 0.34 : 0);
-      const rz = rHex.z + (rHex.number !== null ? 0.28 : 0);
-      robberMesh.position.set(rx, 0.36, rz);
+      const rx = rHex.x + (rHex.number !== null ? ROBBER_SPOT.x : 0);
+      const rz = rHex.z + (rHex.number !== null ? ROBBER_SPOT.z : 0);
+      robberMesh.position.set(rx, rHex.terrain === 'volcano' ? 0.72 : 0.39, rz);
       islandGroup.add(robberMesh);
     };
 
-    const padGeo = new THREE.CylinderGeometry(0.2, 0.2, 0.08, 16);
+    const padGeo = new THREE.CylinderGeometry(0.21, 0.21, 0.05, 28);
+    const padRingGeo = new THREE.TorusGeometry(0.155, 0.02, 10, 36).rotateX(Math.PI / 2);
+    const padMat = new THREE.MeshBasicMaterial({ color: '#ffb52e', transparent: true, opacity: 0.16, depthWrite: false });
+    const ringMat = new THREE.MeshBasicMaterial({ color: new THREE.Color('#ffb040').multiplyScalar(2.6) });
     const roadSlotGeo = new THREE.BoxGeometry(0.76, 0.09, 0.16);
-    const roadMeshGeo = new THREE.BoxGeometry(0.74, 0.12, 0.16);
+    const roadMeshGeo = new THREE.BoxGeometry(0.74, 0.12, 0.17);
     const glowMat = new THREE.MeshStandardMaterial({
       color: '#fef08a',
       emissive: '#f59e0b',
-      emissiveIntensity: 0.9,
+      emissiveIntensity: 0.95,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.88,
     });
     const roadGlowMat = new THREE.MeshStandardMaterial({
       color: '#a7f3d0',
       emissive: '#10b981',
-      emissiveIntensity: 0.8,
+      emissiveIntensity: 0.85,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.88,
+    });
+    const shipGlowMat = new THREE.MeshStandardMaterial({
+      color: '#7dd3fc',
+      emissive: '#0284c7',
+      emissiveIntensity: 0.9,
+      transparent: true,
+      opacity: 0.9,
     });
 
     const rebuildPieces = (next: SettlerState, mode: BuildMode) => {
@@ -540,37 +621,45 @@ export function SettlersBoard3D({
 
       if (robberMesh) {
         const rh = next.hexes[next.robberHexId];
-        const rx = rh.x + (rh.number !== null ? 0.34 : 0);
-        const rz = rh.z + (rh.number !== null ? 0.28 : 0);
-        robberMesh.position.set(rx, 0.36, rz);
+        const rx = rh.x + (rh.number !== null ? ROBBER_SPOT.x : 0);
+        const rz = rh.z + (rh.number !== null ? ROBBER_SPOT.z : 0);
+        robberMesh.position.set(rx, rh.terrain === 'volcano' ? 0.72 : 0.39, rz);
       }
 
-      // Placed Roads
+      // Placed beveled cobblestone roads
       for (const e of next.edges) {
         if (e.owner === null) continue;
+        if (isShipEdge(next, e.id)) {
+          const ship = createShipMesh(players[e.owner]?.colorHex ?? '#f59e0b');
+          ship.position.set(e.x, 0.17, e.z);
+          ship.rotation.y = e.angleY;
+          piecesGroup.add(ship);
+          continue;
+        }
         const rMesh = new THREE.Mesh(
           roadMeshGeo,
-          new THREE.MeshStandardMaterial({
+          new THREE.MeshPhysicalMaterial({
             color: players[e.owner]?.colorHex ?? '#f59e0b',
-            roughness: 0.35,
+            roughness: 0.28,
+            metalness: 0.15,
+            clearcoat: 0.6,
           }),
         );
-        rMesh.position.set(e.x, 0.4, e.z);
+        rMesh.position.set(e.x, 0.43, e.z);
         rMesh.rotation.y = e.angleY;
         rMesh.castShadow = true;
         piecesGroup.add(rMesh);
       }
 
-      // Placed Settlements & Cities
+      // Placed High-Poly Settlements & Castle Cities
       for (const v of next.vertices) {
         if (v.owner === null || !v.building) continue;
         const color = players[v.owner]?.colorHex ?? '#f59e0b';
         const mesh = createSettlementMesh(color, v.building === 'city');
-        mesh.position.set(v.x, 0.34, v.z);
+        mesh.position.set(v.x, 0.38, v.z);
         piecesGroup.add(mesh);
       }
 
-      // Interactive glowing markers for valid placements
       const showSettlements =
         next.phase === 'setup_settlement' || (next.phase === 'build' && mode === 'settlement');
       const showCities = next.phase === 'build' && mode === 'city';
@@ -579,8 +668,9 @@ export function SettlersBoard3D({
       if (showSettlements) {
         for (const vid of getValidSettlementVertices(next, next.currentPlayer)) {
           const v = next.vertices[vid];
-          const pad = new THREE.Mesh(padGeo, glowMat);
-          pad.position.set(v.x, 0.4, v.z);
+          const pad = new THREE.Mesh(padGeo, padMat);
+          pad.add(new THREE.Mesh(padRingGeo, ringMat));
+          pad.position.set(v.x, 0.42, v.z);
           pad.userData = { kind: 'vertex', id: vid };
           interactGroup.add(pad);
           vertexHitTargets.push(pad);
@@ -590,9 +680,9 @@ export function SettlersBoard3D({
       if (showCities) {
         for (const vid of getValidCityVertices(next, next.currentPlayer)) {
           const v = next.vertices[vid];
-          const ring = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.05, 10, 20), glowMat);
+          const ring = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.05, 14, 28), glowMat);
           ring.rotation.x = Math.PI / 2;
-          ring.position.set(v.x, 0.44, v.z);
+          ring.position.set(v.x, 0.48, v.z);
           ring.userData = { kind: 'vertex', id: vid };
           interactGroup.add(ring);
           vertexHitTargets.push(ring);
@@ -602,8 +692,9 @@ export function SettlersBoard3D({
       if (showRoads) {
         for (const eid of getValidRoadEdges(next, next.currentPlayer)) {
           const e = next.edges[eid];
-          const slot = new THREE.Mesh(roadSlotGeo, roadGlowMat);
-          slot.position.set(e.x, 0.4, e.z);
+          const isShip = isShipEdge(next, eid);
+          const slot = new THREE.Mesh(roadSlotGeo, isShip ? shipGlowMat : roadGlowMat);
+          slot.position.set(e.x, isShip ? 0.21 : 0.44, e.z);
           slot.rotation.y = e.angleY;
           slot.userData = { kind: 'edge', id: eid };
           interactGroup.add(slot);
@@ -629,11 +720,12 @@ export function SettlersBoard3D({
     const orbit = attachOrbitController(
       renderer.domElement,
       camera,
-      { theta: 0.35, phi: 0.78, radius: 12.8, target: new THREE.Vector3(0, 0, 0) },
+      { theta: 0.35, phi: 0.78, radius: 12.8 * (edition === 'voyage' || edition === 'grand' ? 1.3 : 1), target: new THREE.Vector3(0, 0, 0) },
       {
         minRadius: 6.5,
-        maxRadius: 21,
+        maxRadius: 27,
         onTap: (x, y) => {
+          if (players[stateRef.current.currentPlayer]?.isBot) return;
           raycaster.setFromCamera(new THREE.Vector2(x, y), camera);
           if (stateRef.current.phase === 'move_robber') {
             const hexHits = raycaster.intersectObjects(hexHitTargets);
@@ -665,6 +757,15 @@ export function SettlersBoard3D({
       orbit.update();
       sparkles.update(dt);
 
+      // Animate GLSL ocean waves & volcano lava glow
+      sea.time.value = t;
+      if (volcanoLight) {
+        volcanoLight.intensity = 4.8 + Math.sin(t * 3.8) * 1.15;
+      }
+      if (lavaGlowMeshes.length > 0) {
+        lavaMat.emissiveIntensity = 1.45 + Math.sin(t * 4.2) * 0.35;
+      }
+
       const pulse = 1 + Math.sin(t * 5) * 0.1;
       for (const obj of interactGroup.children) {
         obj.scale.set(pulse, 1, pulse);
@@ -678,7 +779,7 @@ export function SettlersBoard3D({
           die1.rotation.y += dt * 12;
           die2.rotation.z += dt * 14;
           die2.rotation.x += dt * 11;
-          const jump = Math.sin(p * Math.PI) * 1.4;
+          const jump = Math.sin(p * Math.PI) * 1.45;
           die1.position.y = d1Rest.y + jump;
           die2.position.y = d2Rest.y + jump * 0.9;
         } else {
@@ -699,17 +800,18 @@ export function SettlersBoard3D({
       orbit.dispose();
       orbitRef.current = null;
       sceneApiRef.current = null;
+      frameWood.dispose();
       ctx.dispose();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [theme, edition]);
 
   const hand = state.resources[state.currentPlayer];
-
-  const canRoad = canAfford(hand, BUILD_COSTS.road);
-  const canSettlement = canAfford(hand, BUILD_COSTS.settlement);
+  const canRoad = getValidRoadEdges(state, state.currentPlayer).length > 0;
+  const canSettlement = getValidSettlementVertices(state, state.currentPlayer).length > 0;
   const canCity = canAfford(hand, BUILD_COSTS.city) && getValidCityVertices(state, state.currentPlayer).length > 0;
   const canTrade = hand[tradeGive] >= 3 && tradeGive !== tradeGet;
+  const editionMeta = SETTLER_EDITIONS[state.edition];
 
   return (
     <div className="flex h-full w-full flex-col lg:flex-row">
@@ -717,14 +819,26 @@ export function SettlersBoard3D({
         <div ref={containerRef} className="h-full w-full" />
         {/* Contextual Banner */}
         <div className="pointer-events-none absolute left-3 top-3 rounded-xl border border-amber-500/35 bg-[#121016]/85 px-3 py-1.5 text-xs font-semibold text-amber-200 backdrop-blur">
-          {state.phase === 'setup_settlement' && `${playerNames[state.currentPlayer]}: Tap a glowing corner for settlement`}
-          {state.phase === 'setup_road' && `${playerNames[state.currentPlayer]}: Tap a glowing edge for road`}
-          {state.phase === 'move_robber' && 'Rolled 7! Tap any hex tile to move the Robber'}
-          {state.phase === 'roll' && `${playerNames[state.currentPlayer]}'s turn — Roll the dice!`}
-          {state.phase === 'build' &&
-            (buildMode
-              ? `Tap a glowing ${buildMode} spot on the island`
-              : `${playerNames[state.currentPlayer]}: Build, trade 3:1, or End Turn`)}
+          <span className="mr-2 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-amber-300">
+            {editionMeta.name}
+          </span>
+          {isBotTurn
+            ? `🤖 ${playerNames[state.currentPlayer]} is planning…`
+            : (
+              <>
+                {state.phase === 'setup_settlement' && `${playerNames[state.currentPlayer]}: Tap a glowing corner for settlement`}
+                {state.phase === 'setup_road' && `${playerNames[state.currentPlayer]}: Tap a glowing edge for ${state.edition === 'voyage' ? 'road or ship' : 'road'}`}
+                {state.phase === 'move_robber' && 'Rolled 7! Tap any hex tile to move the Robber'}
+                {state.phase === 'roll' && `${playerNames[state.currentPlayer]}'s turn — Roll the dice!`}
+                {state.phase === 'build' &&
+                  (buildMode
+                    ? `Tap a glowing ${buildMode} spot on the island`
+                    : `${playerNames[state.currentPlayer]}: Build, trade 3:1, or End Turn`)}
+              </>
+            )}
+          {state.raidIn !== null && state.phase !== 'finished' && (
+            <span className="mx-2 text-rose-300">Raid in {state.raidIn} roll{state.raidIn === 1 ? '' : 's'} ·</span>
+          )}
           {state.phase === 'finished' && `${playerNames[state.winner ?? 0]} wins the island!`}
         </div>
       </div>
@@ -747,11 +861,19 @@ export function SettlersBoard3D({
                 <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#FAF6F0]">
                   <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: pl.colorHex }} />
                   <span className="truncate">{pl.name}</span>
+                  {pl.isBot && (
+                    <span className="ml-auto rounded bg-sky-500/20 px-1 py-0.5 text-[8.5px] font-bold uppercase text-sky-300">
+                      Bot
+                    </span>
+                  )}
                 </div>
                 <div className="flex items-baseline gap-1">
                   <span className="text-xl font-bold text-[#FAF6F0]">{vp}</span>
-                  <span className="text-[10px] text-[#A69EB5]">/ {SETTLERS_WIN_VP} VP</span>
+                  <span className="text-[10px] text-[#A69EB5]">/ {state.winVp} VP</span>
                 </div>
+                {state.edition === 'knights' && (
+                  <div className="text-[9.5px] text-sky-300">Knights {state.knights[pl.index]}</div>
+                )}
                 <div className="text-[9.5px] text-[#A69EB5]">
                   Road {state.longestRoadLengths[pl.index] ?? 0}
                   {state.longestRoadOwner === pl.index ? ' · +2!' : ''}
@@ -774,7 +896,13 @@ export function SettlersBoard3D({
         </div>
 
         {/* Turn Actions */}
-        {state.phase === 'roll' && (
+        {isBotTurn && (
+          <div className="rounded-2xl border border-sky-400/40 bg-sky-500/15 px-3 py-2.5 text-center text-xs font-semibold text-sky-200">
+            🤖 {playerNames[state.currentPlayer]} is making a move…
+          </div>
+        )}
+
+        {state.phase === 'roll' && !isBotTurn && (
           <button
             type="button"
             onClick={handleRoll}
@@ -785,7 +913,7 @@ export function SettlersBoard3D({
           </button>
         )}
 
-        {state.phase === 'build' && (
+        {state.phase === 'build' && !isBotTurn && (
           <div className="space-y-2">
             <div className="grid grid-cols-3 gap-1.5">
               <button
@@ -799,8 +927,10 @@ export function SettlersBoard3D({
                 }`}
               >
                 <Route className="h-4 w-4" />
-                <span>Road</span>
-                <span className="text-[9px] text-[#A69EB5]">🌲+🧱</span>
+                <span>{state.edition === 'voyage' ? 'Road / Ship' : 'Road'}</span>
+                <span className="text-[9px] text-[#A69EB5]">
+                  {state.edition === 'voyage' ? '🌲🧱 / 🌲🐑' : '🌲+🧱'}
+                </span>
               </button>
               <button
                 type="button"
@@ -849,6 +979,20 @@ export function SettlersBoard3D({
                 End Turn
               </button>
             </div>
+
+            {state.edition === 'knights' && (
+              <button
+                type="button"
+                disabled={!canAfford(hand, KNIGHT_COST)}
+                onClick={() => {
+                  sfx.build();
+                  setState(trainKnight(stateRef.current, playerNames));
+                }}
+                className="w-full rounded-xl border border-sky-400/50 bg-sky-500/15 px-3 py-2 text-xs font-bold text-sky-200 disabled:opacity-35"
+              >
+                Train Knight 🐑⛰️ · you have {state.knights[state.currentPlayer]}
+              </button>
+            )}
 
             {tradeOpen && (
               <div className="space-y-2 rounded-xl border border-[#332E42] bg-[#1C1924] p-2.5 text-xs">
