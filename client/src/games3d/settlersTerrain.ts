@@ -144,6 +144,7 @@ export function shoreDistance(hexes: SettlerHex[]): (x: number, z: number) => nu
       const az = Math.abs(z - h.z);
       best = Math.min(best, Math.max(ax, ax * 0.5 + az * 0.8660254) - APOTHEM);
     }
+    if (best <= 0 || best > 2.5) return best; // the coast's wobble only shows near land
     return best + (fbm2(x * 1.7, z * 1.7) - 0.5) * 0.24 * smooth(0, 0.25, best);
   };
 }
@@ -161,7 +162,7 @@ function beachMesh(dist: (x: number, z: number) => number, extent: number, volca
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i);
     const z = p.getZ(i);
-    const d = dist(x, z);
+    const d = Math.hypot(x, z) > extent ? 4 : dist(x, z); // outside the round tray
     const y = d < 0 ? 0.3 : 0.34 - 0.3 * smooth(0, 0.34, d) - 0.34 * smooth(0.25, 1.3, d);
     p.setY(i, y + (noise2(x * 9, z * 9) - 0.5) * 0.02);
     c.copy(dry).lerp(wet, smooth(0.2, 0.36, d)).lerp(deep, smooth(0.45, 1.4, d));

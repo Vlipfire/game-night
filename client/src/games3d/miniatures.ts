@@ -21,6 +21,17 @@ const hash2 = (x: number, y: number) => {
   const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
   return s - Math.floor(s);
 };
+// Lattice values are reused heavily, so they are looked up instead of recomputed.
+const LATTICE = 512;
+const lattice = new Float64Array(LATTICE * LATTICE).fill(-1);
+const corner = (x: number, y: number) => {
+  const i = x + LATTICE / 2;
+  const j = y + LATTICE / 2;
+  if (i < 0 || j < 0 || i >= LATTICE || j >= LATTICE) return hash2(x, y);
+  const k = j * LATTICE + i;
+  if (lattice[k] < 0) lattice[k] = hash2(x, y);
+  return lattice[k];
+};
 export function noise2(x: number, y: number): number {
   const ix = Math.floor(x);
   const iy = Math.floor(y);
@@ -28,8 +39,10 @@ export function noise2(x: number, y: number): number {
   let fy = y - iy;
   fx = fx * fx * (3 - 2 * fx);
   fy = fy * fy * (3 - 2 * fy);
-  const a = hash2(ix, iy) + (hash2(ix + 1, iy) - hash2(ix, iy)) * fx;
-  const b = hash2(ix, iy + 1) + (hash2(ix + 1, iy + 1) - hash2(ix, iy + 1)) * fx;
+  const p = corner(ix, iy);
+  const q = corner(ix, iy + 1);
+  const a = p + (corner(ix + 1, iy) - p) * fx;
+  const b = q + (corner(ix + 1, iy + 1) - q) * fx;
   return a + (b - a) * fy;
 }
 export const fbm2 = (x: number, y: number) =>

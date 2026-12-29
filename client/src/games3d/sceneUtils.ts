@@ -320,6 +320,7 @@ export function createTabletopScene(
   cinematic = true,
   /** Distance from the centre at which table clutter may start. */
   clearRadius = 11,
+  board = 'board',
 ): TabletopContext {
   const preset = STUDIO_PRESETS[studioTheme] ?? STUDIO_PRESETS.walnut;
   const width = Math.max(200, container.clientWidth);
@@ -352,11 +353,12 @@ export function createTabletopScene(
   container.appendChild(renderer.domElement);
 
   // Studio IBL reflections via PMREM + RoomEnvironment
+  const mood = cinematic ? STUDY_MOODS[studioTheme] ?? STUDY_MOODS.walnut : null;
   const pmrem = new THREE.PMREMGenerator(renderer);
-  const roomEnv = new RoomEnvironment();
-  const envRT = pmrem.fromScene(roomEnv, 0.04);
+  const roomEnv = mood ? null : new RoomEnvironment();
+  const envRT = mood ? createStudyEnvironment(pmrem, mood) : pmrem.fromScene(roomEnv!, 0.04);
   scene.environment = envRT.texture;
-  scene.environmentIntensity = preset.envIntensity;
+  scene.environmentIntensity = mood ? 0.55 : preset.envIntensity;
 
   // Warm tabletop studio lighting
   const hemi = new THREE.HemisphereLight(preset.hemiSky, preset.hemiGround, preset.hemiIntensity);
@@ -388,7 +390,7 @@ export function createTabletopScene(
   scene.add(rimLight);
 
   // PBR tabletop slab + brushed/emissive inlay ring
-  const { mat: tableMat } = preset.table(renderer);
+  const tableMat = mood && !mood.keepTable ? new THREE.MeshStandardMaterial() : preset.table(renderer).mat;
   const tableGeo = new THREE.CylinderGeometry(20, 20, 0.44, 72);
   const table = new THREE.Mesh(tableGeo, tableMat);
   table.position.y = -0.37;
@@ -410,14 +412,11 @@ export function createTabletopScene(
   scene.add(brassRing);
 
   let cinema: Cinema | null = null;
-  let studyEnv: THREE.WebGLRenderTarget | null = null;
-  if (cinematic) {
-    const mood = STUDY_MOODS[studioTheme] ?? STUDY_MOODS.walnut;
+  let cover: HTMLDivElement | null = null;
+  let disposed = false;
+  if (mood) {
     scene.fog = null;
     brassRing.visible = false;
-    studyEnv = createStudyEnvironment(pmrem, mood);
-    scene.environment = studyEnv.texture;
-    scene.environmentIntensity = 0.55;
 
     // One lamp above and behind the board pools light on the play area; the
     // rest of the room falls away. Cool window fill keeps the shadows alive.
@@ -443,13 +442,35 @@ export function createTabletopScene(
 
     const study = buildStudy(scene, mood, table, clearRadius);
     const polish = createPolisher(scene);
-    cinema = createCinema(renderer, { exposure: 1.22 });
+    cinema = createCinema(renderer, { exposure: 1.22, board });
     const film = cinema;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+    cover = document.createElement('div');
+    cover.className = 'gn-cover';
+    cover.textContent = 'Setting the table…';
+    container.appendChild(cover);
+
+    // The first frames wait until every shader is built, then the room fades in.
+    let ready: boolean | null = null;
     renderer.render = (sc: THREE.Object3D, cam: THREE.Camera) => {
-      polish();
+      const moved = polish();
+      if (ready === null) {
+        ready = false;
+        sc.updateMatrixWorld();
+        const reveal = () => {
+          if (ready || disposed) return;
+          ready = true;
+          requestAnimationFrame(() => requestAnimationFrame(() => {
+            cover?.classList.add('gn-cover-off');
+            window.setTimeout(() => cover?.remove(), 700);
+          }));
+        };
+        film.prepare(sc as THREE.Scene, cam).then(reveal, reveal);
+        window.setTimeout(reveal, 8000); // never leave the cover up
+      }
+      if (!ready) return;
       study.update(performance.now() / 1000);
-      film.render(sc as THREE.Scene, cam as THREE.PerspectiveCamera);
+      film.render(sc as THREE.Scene, cam as THREE.PerspectiveCamera, moved);
     };
   }
 
@@ -470,9 +491,10 @@ export function createTabletopScene(
     ro.disconnect();
     scene.environment = null;
     envRT.dispose();
-    studyEnv?.dispose();
     cinema?.dispose();
-    roomEnv.dispose();
+    roomEnv?.dispose();
+    disposed = true;
+    cover?.remove();
     pmrem.dispose();
     const disposedTex = new Set<THREE.Texture>();
     const disposedMat = new Set<THREE.Material>();

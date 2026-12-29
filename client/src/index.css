@@ -2,13 +2,13 @@
 
 :root {
   color-scheme: dark;
-  --gn-bg: #121016;
-  --gn-card: #1c1924;
-  --gn-elevated: #262232;
-  --gn-border: #332e42;
-  --gn-text: #faf6f0;
-  --gn-muted: #a69eb5;
-  --gn-amber: #f59e0b;
+  --gn-bg: #140d09;
+  --gn-card: #1f150f;
+  --gn-elevated: #2b1d14;
+  --gn-border: #4a3520;
+  --gn-text: #f5ebd6;
+  --gn-muted: #b8a386;
+  --gn-amber: #e2a53e;
   --gn-emerald: #34d399;
   --gn-coral: #fb7185;
 }
@@ -77,12 +77,116 @@ body {
   animation: gn-dice-spin 0.36s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* A warm lamp over the table. */
+/* Candlelit mahogany archive atmosphere (no default purple/indigo AI glow). */
 body {
+  background-color: #140d09;
   background-image:
-    radial-gradient(900px 420px at 50% -10%, rgba(245, 158, 11, 0.13), transparent 70%),
-    radial-gradient(700px 500px at 100% 100%, rgba(99, 102, 241, 0.1), transparent 70%);
+    radial-gradient(960px 440px at 50% -12%, rgba(226, 165, 62, 0.2), transparent 68%),
+    radial-gradient(640px 460px at 8% 36%, rgba(124, 45, 18, 0.14), transparent 72%),
+    radial-gradient(680px 520px at 96% 96%, rgba(20, 83, 45, 0.12), transparent 72%),
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 224, 178, 0.012) 0px,
+      rgba(255, 224, 178, 0.012) 1px,
+      transparent 1px,
+      transparent 18px
+    );
   background-attachment: fixed;
+}
+
+.ml-serif {
+  font-family: "Cinzel", "Palatino Linotype", "Book Antiqua", Georgia, serif;
+  letter-spacing: 0.015em;
+}
+
+.ml-body {
+  font-family: "Crimson Pro", "Palatino Linotype", "Book Antiqua", Georgia, serif;
+}
+
+/* Ornate mahogany & antique brass masthead banner */
+.ml-shelf-hero {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(520px 180px at 50% 0%, rgba(226, 165, 62, 0.2), transparent 70%),
+    linear-gradient(155deg, #2b1b12 0%, #1c120c 58%, #15100d 100%);
+  border: 1px solid rgba(212, 163, 81, 0.45);
+  box-shadow:
+    inset 0 0 0 3px rgba(20, 13, 9, 0.65),
+    inset 0 0 0 4px rgba(212, 163, 81, 0.2),
+    0 22px 42px -18px rgba(0, 0, 0, 0.85);
+}
+
+/* Leather-bound collector tome card with embossed left spine ridge & gilt bands */
+.ml-tome-card {
+  position: relative;
+  overflow: hidden;
+  animation: gn-pop-in 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+  border: 1px solid rgba(212, 163, 81, 0.36);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 232, 186, 0.14),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.35),
+    0 18px 34px -14px rgba(0, 0, 0, 0.86);
+  transition: transform 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease;
+}
+.ml-tome-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 14px;
+  pointer-events: none;
+  background:
+    linear-gradient(90deg, rgba(0, 0, 0, 0.58) 0%, rgba(255, 224, 168, 0.14) 55%, rgba(0, 0, 0, 0.42) 100%),
+    repeating-linear-gradient(
+      180deg,
+      transparent 0px,
+      transparent 34px,
+      rgba(226, 165, 62, 0.48) 34px,
+      rgba(226, 165, 62, 0.48) 37px,
+      rgba(0, 0, 0, 0.45) 37px,
+      rgba(0, 0, 0, 0.45) 39px
+    );
+  border-right: 1px solid rgba(212, 163, 81, 0.25);
+  z-index: 2;
+}
+.ml-tome-card::after {
+  content: '';
+  position: absolute;
+  inset: 7px 7px 7px 20px;
+  border-radius: 14px;
+  pointer-events: none;
+  border: 1px solid rgba(226, 165, 62, 0.18);
+  background:
+    radial-gradient(280px 150px at 85% 0%, rgba(226, 165, 62, 0.12), transparent 65%),
+    repeating-linear-gradient(45deg, rgba(255, 240, 210, 0.015) 0 2px, transparent 2px 7px);
+}
+.ml-tome-card:hover {
+  transform: translateY(-3px);
+  border-color: rgba(240, 194, 102, 0.78);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 238, 198, 0.22),
+    0 24px 40px -14px rgba(0, 0, 0, 0.9),
+    0 0 22px -6px rgba(226, 165, 62, 0.32);
+}
+
+.ml-wax-badge {
+  background: rgba(18, 10, 7, 0.62);
+  border: 1px solid rgba(226, 165, 62, 0.42);
+  color: #f3cf85;
+  box-shadow: inset 0 1px 0 rgba(255, 235, 190, 0.15);
+}
+
+.ml-parchment-panel {
+  background:
+    radial-gradient(420px 180px at 50% 0%, rgba(226, 165, 62, 0.1), transparent 70%),
+    linear-gradient(180deg, #241811 0%, #19100b 100%);
+  border: 1px solid rgba(212, 163, 81, 0.45);
+  box-shadow:
+    inset 0 0 0 2px rgba(20, 12, 8, 0.7),
+    inset 0 0 0 3px rgba(212, 163, 81, 0.14),
+    0 26px 56px -12px rgba(0, 0, 0, 0.92);
 }
 
 #root {
@@ -117,11 +221,30 @@ button:not(:disabled):active {
   transform-origin: bottom right;
   transition: transform 0.25s ease;
 }
-.gn-card:hover .gn-card-art {
-  transform: scale(1.32) rotate(-3deg);
+.ml-tome-card:hover .gn-card-art {
+  transform: scale(1.3) rotate(-2.5deg);
 }
 @media (prefers-reduced-motion: reduce) {
   .gn-card {
     animation: none;
   }
+}
+
+/* Shown over a 3D board while its graphics are prepared. */
+.gn-cover {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(60% 60% at 50% 45%, #2b1a10, #0b0708 80%);
+  color: #f0d9a8;
+  font: 600 1rem Georgia, serif;
+  letter-spacing: 0.04em;
+  transition: opacity 0.6s ease;
+}
+.gn-cover-off {
+  opacity: 0;
+  pointer-events: none;
 }

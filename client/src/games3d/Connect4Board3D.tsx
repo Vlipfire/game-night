@@ -185,7 +185,7 @@ export function Connect4Board3D({
     if (!container) return;
 
     const look = LOOKS[theme];
-    const ctx = createTabletopScene(container, look.studio, true, 8.4);
+    const ctx = createTabletopScene(container, look.studio, true, 8.4, 'connect4');
     const { scene, camera, renderer } = ctx;
     camera.zoom = 0.82; // keep the whole rack in view
     camera.updateProjectionMatrix();

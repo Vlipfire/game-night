@@ -651,18 +651,25 @@ export function placeSettlement(
   // First landing on an outer isle is worth a bonus point.
   const bonusVp = [...state.bonusVp];
   const placed = state.vertices[vertexId];
+  let discoveredIsle = false;
   if (state.edition === 'voyage' && isOuterIsle(state, placed)) {
     const isle = Math.sign(placed.z);
     const already = state.vertices.some((v) => v.owner === player && isOuterIsle(state, v) && Math.sign(v.z) === isle);
-    if (!already) bonusVp[player] += 1;
+    if (!already) {
+      bonusVp[player] += 1;
+      discoveredIsle = true;
+    }
   }
+  const buildMsg = discoveredIsle
+    ? `${nameOf(playerNames, player)} discovered an outer isle! (+2 VP)`
+    : `${nameOf(playerNames, player)} built a settlement! (+1 VP)`;
   return updateVictoryAndRoad(
     {
       ...state,
       bonusVp,
       vertices,
       resources,
-      log: [`${nameOf(playerNames, player)} built a settlement! (+1 VP)`, ...log].slice(0, 14),
+      log: [buildMsg, ...log].slice(0, 14),
     },
     playerNames,
   );
@@ -711,12 +718,13 @@ export function placeRoad(
   }
 
   resources[player] = spend(resources[player], getRouteCost(state, edgeId));
+  const routeAction = isShipEdge(state, edgeId) ? 'launched a ship.' : 'built a road.';
   return updateVictoryAndRoad(
     {
       ...state,
       edges,
       resources,
-      log: [`${nameOf(playerNames, player)} built a road.`, ...state.log].slice(0, 14),
+      log: [`${nameOf(playerNames, player)} ${routeAction}`, ...state.log].slice(0, 14),
     },
     playerNames,
   );
@@ -761,6 +769,9 @@ export function rollSettlersDice(
   if (state.raidIn !== null) {
     if (state.raidIn <= 1) {
       const after = resolveRaid(state, playerNames);
+      if (after.winner !== null || after.phase === 'finished') {
+        return { ...after, raidIn: 0 };
+      }
       // Roll the same dice again on the post-raid board.
       return rollSettlersDice({ ...after, raidIn: state.playerCount * RAID_ROUNDS + 1 }, die1, die2, playerNames);
     }
@@ -950,4 +961,159 @@ export function endSettlersTurn(state: SettlerState): SettlerState {
     lastHarvest: null,
     turns: state.turns + 1,
   };
+}
+
+function pipWeight(num: number | null): number {
+  if (num === null) return 0;
+  return Math.max(0, 6 - Math.abs(7 - num));
+}
+
+function scoreVertex(state: SettlerState, player: number, vertexId: number): number {
+  const v = state.vertices[vertexId];
+  let score = 0;
+  const seen = new Set<string>();
+  for (const hid of v.adjacentHexIds) {
+    const h = state.hexes[hid];
+    if (h.terrain === 'desert' || h.terrain === 'sea') continue;
+    score += pipWeight(h.number);
+    if (h.terrain === 'gold') score += 4;
+    if (h.terrain === 'volcano') score += 5;
+    if (!seen.has(h.terrain)) {
+      seen.add(h.terrain);
+      score += 2;
+    }
+  }
+  // Reward discovering an untouched outer isle in Open Seas
+  if (state.edition === 'voyage' && isOuterIsle(state, v)) {
+    const isle = Math.sign(v.z);
+    const already = state.vertices.some((ov) => ov.owner === player && isOuterIsle(state, ov) && Math.sign(ov.z) === isle);
+    if (!already) score += 12;
+  }
+  return score;
+}
+
+export interface SettlersBotStep {
+  next: SettlerState;
+  rolledDice?: [number, number];
+}
+
+export function stepSettlersBot(
+  state: SettlerState,
+  playerNames?: string[],
+  rng: () => number = Math.random,
+): SettlersBotStep {
+  if (state.phase === 'finished' || state.winner !== null) return { next: state };
+  const p = state.currentPlayer;
+  const hand = state.resources[p];
+
+  if (state.phase === 'setup_settlement') {
+    const valid = getValidSettlementVertices(state, p);
+    if (valid.length === 0) return { next: state };
+    const best = valid.reduce((b, vid) => (scoreVertex(state, p, vid) > scoreVertex(state, p, b) ? vid : b), valid[0]);
+    return { next: placeSettlement(state, best, playerNames) };
+  }
+
+  if (state.phase === 'setup_road') {
+    const valid = getValidRoadEdges(state, p);
+    if (valid.length === 0) return { next: state };
+    const scoreEdge = (eid: number) => {
+      const e = state.edges[eid];
+      const other = state.vertices[e.v1].owner === p ? e.v2 : e.v1;
+      const v = state.vertices[other];
+      const seaBonus = state.edition === 'voyage' && isShipEdge(state, eid) ? 3 : 0;
+      return scoreVertex(state, p, other) + (v.owner === null ? 2 : 0) + seaBonus;
+    };
+    const best = valid.reduce((b, eid) => (scoreEdge(eid) > scoreEdge(b) ? eid : b), valid[0]);
+    return { next: placeRoad(state, best, playerNames) };
+  }
+
+  if (state.phase === 'roll') {
+    const d1 = 1 + Math.floor(rng() * 6);
+    const d2 = 1 + Math.floor(rng() * 6);
+    return { next: rollSettlersDice(state, d1, d2, playerNames), rolledDice: [d1, d2] };
+  }
+
+  if (state.phase === 'move_robber') {
+    let bestHex = state.hexes.find((h) => h.id !== state.robberHexId && h.terrain !== 'sea')?.id ?? 0;
+    let bestScore = -999;
+    for (const h of state.hexes) {
+      if (h.id === state.robberHexId || h.terrain === 'sea') continue;
+      let s = pipWeight(h.number) * 0.5;
+      if (h.terrain === 'gold' || h.terrain === 'volcano') s += 2;
+      for (const v of state.vertices) {
+        if (!v.adjacentHexIds.includes(h.id) || v.owner === null) continue;
+        const w = v.building === 'city' ? 6 : 3;
+        s += v.owner === p ? -w * 2 : w;
+      }
+      if (s > bestScore) {
+        bestScore = s;
+        bestHex = h.id;
+      }
+    }
+    return { next: moveRobber(state, bestHex, playerNames, rng) };
+  }
+
+  // Build phase: take one meaningful action per step
+  if (state.edition === 'knights' && canAfford(hand, KNIGHT_COST)) {
+    const totalCities = state.vertices.filter((v) => v.building === 'city').length;
+    const totalKnights = state.knights.reduce((a, b) => a + b, 0);
+    const raidSoon = state.raidIn !== null && state.raidIn <= state.playerCount;
+    if (totalCities > totalKnights || (raidSoon && state.knights[p] === 0)) {
+      return { next: trainKnight(state, playerNames) };
+    }
+  }
+
+  const cityVerts = getValidCityVertices(state, p);
+  if (cityVerts.length > 0) {
+    const best = cityVerts.reduce((b, vid) => (scoreVertex(state, p, vid) > scoreVertex(state, p, b) ? vid : b), cityVerts[0]);
+    return { next: upgradeToCity(state, best, playerNames) };
+  }
+
+  const settleVerts = getValidSettlementVertices(state, p);
+  if (settleVerts.length > 0) {
+    const best = settleVerts.reduce((b, vid) => (scoreVertex(state, p, vid) > scoreVertex(state, p, b) ? vid : b), settleVerts[0]);
+    return { next: placeSettlement(state, best, playerNames) };
+  }
+
+  const roadEdges = getValidRoadEdges(state, p);
+  const ownedEdges = state.edges.filter((e) => e.owner === p).length;
+  const openSettleSpots = state.vertices.filter(
+    (v) =>
+      v.owner === null &&
+      v.adjacentHexIds.some((hid) => state.hexes[hid].terrain !== 'sea') &&
+      !v.adjacentVertexIds.some((nid) => state.vertices[nid].owner !== null) &&
+      v.adjacentEdgeIds.some((eid) => state.edges[eid].owner === p),
+  ).length;
+  const maxOtherRoad = Math.max(0, ...state.longestRoadLengths.filter((_, i) => i !== p));
+  const wantLongestRoad =
+    state.longestRoadOwner !== p && (state.longestRoadLengths[p] ?? 0) >= Math.max(2, maxOtherRoad - 1);
+
+  if (roadEdges.length > 0 && ownedEdges < 12 && (openSettleSpots < 2 || wantLongestRoad || state.edition === 'voyage')) {
+    const scoreEdge = (eid: number) => {
+      const e = state.edges[eid];
+      const v1 = state.vertices[e.v1];
+      const v2 = state.vertices[e.v2];
+      const target = v1.adjacentEdgeIds.some((id) => state.edges[id].owner === p) ? v2 : v1;
+      const canSettleThere =
+        target.owner === null &&
+        target.adjacentHexIds.some((hid) => state.hexes[hid].terrain !== 'sea') &&
+        !target.adjacentVertexIds.some((nid) => state.vertices[nid].owner !== null);
+      const seaBonus = state.edition === 'voyage' && isShipEdge(state, eid) ? 5 : 0;
+      const isleBonus = state.edition === 'voyage' && isOuterIsle(state, target) ? 10 : 0;
+      return (canSettleThere ? 12 : 0) + seaBonus + isleBonus + scoreVertex(state, p, target.id);
+    };
+    const best = roadEdges.reduce((b, eid) => (scoreEdge(eid) > scoreEdge(b) ? eid : b), roadEdges[0]);
+    return { next: placeRoad(state, best, playerNames) };
+  }
+
+  // Bank trade 3:1 when holding a surplus (>= 4) and lacking a key resource (< 2)
+  const surplus = ALL_RESOURCES.filter((r) => hand[r] >= 4).sort((a, b) => hand[b] - hand[a])[0];
+  if (surplus) {
+    const need = ALL_RESOURCES.filter((r) => r !== surplus && hand[r] < 2).sort((a, b) => hand[a] - hand[b])[0];
+    if (need) {
+      return { next: tradeWithBank(state, surplus, need, playerNames) };
+    }
+  }
+
+  return { next: endSettlersTurn(state) };
 }

@@ -198,8 +198,8 @@ export function App() {
 
   if (!session) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#121016] text-sm text-[#A69EB5]">
-        Loading Game Night…
+      <div className="flex min-h-screen items-center justify-center bg-[#140d09] text-sm text-[#b8a386]">
+        Unlocking the Library…
       </div>
     );
   }
@@ -209,30 +209,30 @@ export function App() {
 
   return (
     <div
-      className={`mx-auto flex min-h-screen flex-col bg-[#121016] text-[#FAF6F0] ${
-        inActive3DGame ? 'w-full max-w-none' : 'max-w-lg md:max-w-5xl'
+      className={`mx-auto flex min-h-screen flex-col text-[#F5EBD6] ${
+        inActive3DGame ? 'w-full max-w-none bg-[#140d09]' : 'max-w-lg md:max-w-5xl'
       }`}
     >
       {/* Sticky Safe-Area Top Header */}
-      <header className="safe-top sticky top-0 z-30 border-b border-[#2B2638]/80 bg-[#121016]/95 backdrop-blur-md">
+      <header className="safe-top sticky top-0 z-30 border-b border-[#4a3520]/80 bg-[#140d09]/95 backdrop-blur-md">
         <div className="flex items-center justify-between gap-2 px-4 py-2.5">
           <div className="flex items-center gap-2.5">
             <img
               src="./icons/icon-192.png"
               alt=""
-              className="h-8 w-8 rounded-xl border border-amber-500/30"
+              className="h-8 w-8 rounded-xl border border-amber-500/45 shadow-md shadow-black/50"
             />
             <div>
-              <h1 className="text-base font-bold leading-tight tracking-tight text-[#FAF6F0]">
+              <h1 className="ml-serif text-base font-bold leading-tight tracking-wide text-[#F5EBD6]">
                 Game Night HD
               </h1>
-              <div className="flex items-center gap-1.5 text-[10px] font-medium text-[#A69EB5]">
+              <div className="flex items-center gap-1.5 text-[10px] font-medium text-[#b8a386]">
                 <span
                   className={`h-1.5 w-1.5 rounded-full ${
                     mode === 'server' ? 'bg-emerald-400' : 'bg-amber-400'
                   }`}
                 />
-                {mode === 'server' ? 'SQLite Sync' : 'Local Device'}
+                {mode === 'server' ? 'SQLite Archive' : 'Arcane Tabletop Library'}
               </div>
             </div>
           </div>
@@ -240,7 +240,7 @@ export function App() {
           {/* Tablet / Desktop Header Tabs */}
           <nav
             aria-label="Tablet navigation"
-            className="hidden items-center gap-1 rounded-2xl border border-[#2B2638] bg-[#1C1924] p-1 md:flex"
+            className="hidden items-center gap-1 rounded-2xl border border-[#4a3520] bg-[#1f150f] p-1 md:flex"
           >
             {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
               const active = tab === id;
@@ -251,8 +251,8 @@ export function App() {
                   onClick={() => setTab(id)}
                   className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
                     active
-                      ? 'bg-amber-500 text-[#14111A]'
-                      : 'text-[#C8C0D6] hover:bg-white/5 hover:text-white'
+                      ? 'bg-[#e2a53e] text-[#1a1008] shadow-sm shadow-amber-950/60'
+                      : 'text-[#d8c8ab] hover:bg-amber-500/10 hover:text-[#F5EBD6]'
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5" />
@@ -269,7 +269,7 @@ export function App() {
                 if (state.games[0]) handleLogGame(state.games[0].id);
                 else setTab('log');
               }}
-              className="inline-flex items-center gap-1 rounded-xl bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-300 hover:bg-amber-500/25"
+              className="inline-flex items-center gap-1 rounded-xl border border-amber-500/35 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25"
             >
               <Plus className="h-3.5 w-3.5" />
               Log
@@ -278,7 +278,7 @@ export function App() {
               type="button"
               onClick={() => setSettingsOpen(true)}
               aria-label="Open settings"
-              className="rounded-xl border border-[#332E42] bg-[#1C1924] p-2 text-[#D7CFE3] hover:bg-[#262232]"
+              className="rounded-xl border border-[#4a3520] bg-[#1f150f] p-2 text-[#d8c8ab] hover:bg-[#2b1d14]"
             >
               <Settings className="h-4 w-4" />
             </button>
@@ -341,7 +341,7 @@ export function App() {
       {!inActive3DGame && (
         <nav
           aria-label="Primary navigation"
-          className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-[#2B2638] bg-[#16131C]/95 backdrop-blur-md md:hidden"
+          className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-[#4a3520]/80 bg-[#140d09]/95 backdrop-blur-md md:hidden"
         >
           <div className="mx-auto grid max-w-lg grid-cols-5 px-1 pt-1.5">
             {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
@@ -352,7 +352,7 @@ export function App() {
                   type="button"
                   onClick={() => setTab(id)}
                   className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 transition ${
-                    active ? 'text-amber-400' : 'text-[#8E869E] hover:text-[#D7CFE3]'
+                    active ? 'text-[#e2a53e]' : 'text-[#9b866a] hover:text-[#f5ebd6]'
                   }`}
                 >
                   <Icon className="h-5 w-5" />

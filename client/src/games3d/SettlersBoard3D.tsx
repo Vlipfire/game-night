@@ -17,6 +17,7 @@ import {
   placeSettlement,
   rollSettlersDice,
   SETTLER_EDITIONS,
+  stepSettlersBot,
   tradeWithBank,
   trainKnight,
   isShipEdge,
@@ -234,11 +235,11 @@ export function SettlersBoard3D({
     const mins = Math.max(1, Math.round((Date.now() - next.startedAt) / 60000));
     onFinish({
       gameTitle: `Island Settlers (${SETTLER_EDITIONS[next.edition].name})`,
-      outcome: next.winner === 0 ? 'player1' : 'player2',
+      outcome: next.winner === 0 ? 'player1' : next.winner === 1 ? 'player2' : 'tie',
       scorePlayer1: getPlayerVP(next, 0),
       scorePlayer2: getPlayerVP(next, 1),
       durationMinutes: mins,
-      note: `Reached ${getPlayerVP(next, next.winner)} VP on ${SETTLER_EDITIONS[next.edition].name}!`,
+      note: `${playerNames[next.winner] ?? `Player ${next.winner + 1}`} reached ${getPlayerVP(next, next.winner)} VP on ${SETTLER_EDITIONS[next.edition].name}!`,
     });
   }
 
@@ -280,7 +281,35 @@ export function SettlersBoard3D({
     const next = rollSettlersDice(cur, d1, d2, playerNames);
     setState(next);
     setBuildMode(null);
+    reportIfFinished(next);
   }
+
+  const isBotTurn = state.phase !== 'finished' && Boolean(players[state.currentPlayer]?.isBot);
+
+  useEffect(() => {
+    if (!isBotTurn) return;
+    const timer = window.setTimeout(() => {
+      const cur = stateRef.current;
+      if (cur.phase === 'finished' || !players[cur.currentPlayer]?.isBot) return;
+      const { next, rolledDice } = stepSettlersBot(cur, playerNames);
+      if (rolledDice) {
+        sfx.dice();
+        sceneApiRef.current?.rollDiceVisual(rolledDice[0], rolledDice[1]);
+      } else if (cur.phase === 'move_robber' && next.phase === 'build') {
+        sfx.discDrop();
+      } else if (next.log[0] !== cur.log[0] && next.log[0]?.includes('traded')) {
+        sfx.cash();
+      } else if (next.phase === cur.phase && next.currentPlayer === cur.currentPlayer) {
+        sfx.build();
+      }
+      setBuildMode(null);
+      setTradeOpen(false);
+      setState(next);
+      reportIfFinished(next);
+    }, 640);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isBotTurn, state.phase, state.currentPlayer, state.turns, state.setupStep, state.log.length]);
 
   function handleTapVertex(vertexId: number) {
     const cur = stateRef.current;
@@ -372,7 +401,7 @@ export function SettlersBoard3D({
           : 'walnut';
 
     const k = edition === 'voyage' || edition === 'grand' ? 1.34 : 1; // larger maps
-    const ctx = createTabletopScene(container, studioTheme, true, 7.9 * k);
+    const ctx = createTabletopScene(container, studioTheme, true, 7.9 * k, 'settlers');
     const { scene, camera, renderer } = ctx;
 
     // Ground contact shadow beneath the island basin
@@ -446,8 +475,8 @@ export function SettlersBoard3D({
     // High-poly beveled casino dice resting off the coast
     const die1 = create3DDieMesh(0.58);
     const die2 = create3DDieMesh(0.58);
-    const d1Rest = new THREE.Vector3(5.65 * k * 1.08, 0.32, -0.95);
-    const d2Rest = new THREE.Vector3(5.65 * k * 1.08, 0.32, 0.25);
+    const d1Rest = new THREE.Vector3(5.65 * k * 1.08, 0.42, -0.95);
+    const d2Rest = new THREE.Vector3(5.65 * k * 1.08, 0.42, 0.25);
     die1.position.copy(d1Rest);
     die2.position.copy(d2Rest);
     scene.add(die1, die2);
@@ -576,6 +605,13 @@ export function SettlersBoard3D({
       transparent: true,
       opacity: 0.88,
     });
+    const shipGlowMat = new THREE.MeshStandardMaterial({
+      color: '#7dd3fc',
+      emissive: '#0284c7',
+      emissiveIntensity: 0.9,
+      transparent: true,
+      opacity: 0.9,
+    });
 
     const rebuildPieces = (next: SettlerState, mode: BuildMode) => {
       while (piecesGroup.children.length > 0) piecesGroup.remove(piecesGroup.children[0]);
@@ -656,8 +692,9 @@ export function SettlersBoard3D({
       if (showRoads) {
         for (const eid of getValidRoadEdges(next, next.currentPlayer)) {
           const e = next.edges[eid];
-          const slot = new THREE.Mesh(roadSlotGeo, roadGlowMat);
-          slot.position.set(e.x, 0.44, e.z);
+          const isShip = isShipEdge(next, eid);
+          const slot = new THREE.Mesh(roadSlotGeo, isShip ? shipGlowMat : roadGlowMat);
+          slot.position.set(e.x, isShip ? 0.21 : 0.44, e.z);
           slot.rotation.y = e.angleY;
           slot.userData = { kind: 'edge', id: eid };
           interactGroup.add(slot);
@@ -688,6 +725,7 @@ export function SettlersBoard3D({
         minRadius: 6.5,
         maxRadius: 27,
         onTap: (x, y) => {
+          if (players[stateRef.current.currentPlayer]?.isBot) return;
           raycaster.setFromCamera(new THREE.Vector2(x, y), camera);
           if (stateRef.current.phase === 'move_robber') {
             const hexHits = raycaster.intersectObjects(hexHitTargets);
@@ -770,7 +808,7 @@ export function SettlersBoard3D({
 
   const hand = state.resources[state.currentPlayer];
   const canRoad = getValidRoadEdges(state, state.currentPlayer).length > 0;
-  const canSettlement = canAfford(hand, BUILD_COSTS.settlement);
+  const canSettlement = getValidSettlementVertices(state, state.currentPlayer).length > 0;
   const canCity = canAfford(hand, BUILD_COSTS.city) && getValidCityVertices(state, state.currentPlayer).length > 0;
   const canTrade = hand[tradeGive] >= 3 && tradeGive !== tradeGet;
   const editionMeta = SETTLER_EDITIONS[state.edition];
@@ -784,14 +822,20 @@ export function SettlersBoard3D({
           <span className="mr-2 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-amber-300">
             {editionMeta.name}
           </span>
-          {state.phase === 'setup_settlement' && `${playerNames[state.currentPlayer]}: Tap a glowing corner for settlement`}
-          {state.phase === 'setup_road' && `${playerNames[state.currentPlayer]}: Tap a glowing edge for road`}
-          {state.phase === 'move_robber' && 'Rolled 7! Tap any hex tile to move the Robber'}
-          {state.phase === 'roll' && `${playerNames[state.currentPlayer]}'s turn — Roll the dice!`}
-          {state.phase === 'build' &&
-            (buildMode
-              ? `Tap a glowing ${buildMode} spot on the island`
-              : `${playerNames[state.currentPlayer]}: Build, trade 3:1, or End Turn`)}
+          {isBotTurn
+            ? `🤖 ${playerNames[state.currentPlayer]} is planning…`
+            : (
+              <>
+                {state.phase === 'setup_settlement' && `${playerNames[state.currentPlayer]}: Tap a glowing corner for settlement`}
+                {state.phase === 'setup_road' && `${playerNames[state.currentPlayer]}: Tap a glowing edge for ${state.edition === 'voyage' ? 'road or ship' : 'road'}`}
+                {state.phase === 'move_robber' && 'Rolled 7! Tap any hex tile to move the Robber'}
+                {state.phase === 'roll' && `${playerNames[state.currentPlayer]}'s turn — Roll the dice!`}
+                {state.phase === 'build' &&
+                  (buildMode
+                    ? `Tap a glowing ${buildMode} spot on the island`
+                    : `${playerNames[state.currentPlayer]}: Build, trade 3:1, or End Turn`)}
+              </>
+            )}
           {state.raidIn !== null && state.phase !== 'finished' && (
             <span className="mx-2 text-rose-300">Raid in {state.raidIn} roll{state.raidIn === 1 ? '' : 's'} ·</span>
           )}
@@ -817,6 +861,11 @@ export function SettlersBoard3D({
                 <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#FAF6F0]">
                   <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: pl.colorHex }} />
                   <span className="truncate">{pl.name}</span>
+                  {pl.isBot && (
+                    <span className="ml-auto rounded bg-sky-500/20 px-1 py-0.5 text-[8.5px] font-bold uppercase text-sky-300">
+                      Bot
+                    </span>
+                  )}
                 </div>
                 <div className="flex items-baseline gap-1">
                   <span className="text-xl font-bold text-[#FAF6F0]">{vp}</span>
@@ -847,7 +896,13 @@ export function SettlersBoard3D({
         </div>
 
         {/* Turn Actions */}
-        {state.phase === 'roll' && (
+        {isBotTurn && (
+          <div className="rounded-2xl border border-sky-400/40 bg-sky-500/15 px-3 py-2.5 text-center text-xs font-semibold text-sky-200">
+            🤖 {playerNames[state.currentPlayer]} is making a move…
+          </div>
+        )}
+
+        {state.phase === 'roll' && !isBotTurn && (
           <button
             type="button"
             onClick={handleRoll}
@@ -858,7 +913,7 @@ export function SettlersBoard3D({
           </button>
         )}
 
-        {state.phase === 'build' && (
+        {state.phase === 'build' && !isBotTurn && (
           <div className="space-y-2">
             <div className="grid grid-cols-3 gap-1.5">
               <button
@@ -873,7 +928,9 @@ export function SettlersBoard3D({
               >
                 <Route className="h-4 w-4" />
                 <span>{state.edition === 'voyage' ? 'Road / Ship' : 'Road'}</span>
-                <span className="text-[9px] text-[#A69EB5]">🌲+🧱</span>
+                <span className="text-[9px] text-[#A69EB5]">
+                  {state.edition === 'voyage' ? '🌲🧱 / 🌲🐑' : '🌲+🧱'}
+                </span>
               </button>
               <button
                 type="button"

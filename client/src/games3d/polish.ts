@@ -112,6 +112,7 @@ function finishFor(mat: THREE.MeshStandardMaterial): Finish {
 /**
  * Returns a function that upgrades any meshes not yet processed. Call it each
  * frame: pieces added during play are picked up, processed ones are skipped.
+ * It returns true when something that casts a shadow was added, removed or moved.
  */
 export function createPolisher(scene: THREE.Scene) {
   const rounded = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
@@ -128,9 +129,18 @@ export function createPolisher(scene: THREE.Scene) {
     return out;
   };
 
-  return () => {
+  let before = NaN;
+  return (): boolean => {
+    let sum = 0;
+    let n = 0;
     scene.traverse((obj) => {
-      if (!(obj instanceof THREE.Mesh) || obj.userData.polished === obj.geometry) return;
+      if (!(obj instanceof THREE.Mesh)) return;
+      if (obj.castShadow) {
+        const e = obj.matrixWorld.elements;
+        n++;
+        sum += (e[12] * 1.31 + e[13] * 2.17 + e[14] * 3.73 + e[0] * 0.91 + e[5] * 1.57 + e[9] * 0.63 + (obj.visible ? 1 : 0)) * (1 + (n % 97) * 0.13);
+      }
+      if (obj.userData.polished === obj.geometry) return;
       if (!obj.userData.raw) obj.geometry = bevel(obj.geometry);
       obj.userData.polished = obj.geometry;
       for (const mat of Array.isArray(obj.material) ? obj.material : [obj.material]) {
@@ -141,5 +151,9 @@ export function createPolisher(scene: THREE.Scene) {
         weather(mat, finishFor(mat));
       }
     });
+    sum += n * 11;
+    const moved = !(Math.abs(sum - before) < 1e-4);
+    before = sum;
+    return moved;
   };
 }

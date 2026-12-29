@@ -70,9 +70,13 @@ function towerMaterial(lamp: string, density: number, metal: number): THREE.Mesh
         `#include <color_fragment>
         float wall = step(abs(vN.y), 0.4);
         vec2 f = vec2(abs(vN.x) > 0.5 ? vP.z : vP.x, vP.y) * vec2(21.0, 17.0);
+        // Windows smaller than a pixel would sparkle, so they melt into an even glow.
+        float fine = 1.0 - smoothstep(0.35, 0.8, max(fwidth(f.x), fwidth(f.y)));
         vec2 cell = floor(f), q = abs(fract(f) - 0.5);
         float pane = wall * step(q.x, 0.27) * step(q.y, 0.3);
-        float lit = pane * step(${(1 - density).toFixed(2)}, gnHash(vec3(cell, floor(vP.x * 2.0) + 3.0)));
+        float glow = step(${(1 - density).toFixed(2)}, gnHash(vec3(cell, floor(vP.x * 2.0) + 3.0)));
+        float lit = mix(wall * 0.1, pane * glow, fine);
+        pane *= fine;
         diffuseColor.rgb *= (0.8 + 0.35 * gnFbm(vP * 9.0)) * (1.0 - 0.7 * pane);`,
       )
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.12, pane);')

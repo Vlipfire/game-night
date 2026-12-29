@@ -345,7 +345,7 @@ export function TicketToRideBoard3D({
     const container = containerRef.current;
     if (!container) return;
 
-    const ctx = createTabletopScene(container, night ? 'noir' : 'walnut', true, 8.6);
+    const ctx = createTabletopScene(container, night ? 'noir' : 'walnut', true, 8.6, 'tickettoride');
     const { scene, camera, renderer } = ctx;
 
     // Walnut tray with a raised moulding around the relief

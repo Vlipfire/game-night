@@ -507,4 +507,108 @@ describe('Island Settlers expansions', () => {
     expect(m.createSettlersState(makeSeededRng(1), 0, 2, 'grand').hexes).toHaveLength(37);
     expect(m.createSettlersState(makeSeededRng(1), 0, 2, 'blitz').resources[0].ore).toBe(2);
   });
+
+  it('seafarers Gold River grants scarcest resource and volcano grants ore + brick', async () => {
+    const m = await load();
+    const rng = makeSeededRng(7);
+
+    // Seafarers gold roll
+    let sf = m.createSettlersState(rng, 0, 2, 'seafarers');
+    const goldHex = sf.hexes.find((h) => h.terrain === 'gold' && h.number !== null && h.id !== sf.robberHexId)!;
+    const goldV = sf.vertices.find((v) => v.adjacentHexIds.includes(goldHex.id))!;
+    sf = {
+      ...sf,
+      phase: 'roll',
+      vertices: sf.vertices.map((v) => (v.id === goldV.id ? { ...v, owner: 0, building: 'settlement' as const } : v)),
+      resources: [{ wood: 2, brick: 2, sheep: 0, wheat: 2, ore: 2 }, { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 }],
+    };
+    const d1 = Math.min(6, Math.max(1, Math.floor(goldHex.number! / 2)));
+    const d2 = goldHex.number! - d1;
+    const afterGold = m.rollSettlersDice(sf, d1, d2);
+    expect(afterGold.resources[0].sheep).toBe(1);
+
+    // Volcano forge roll (settlement -> +1 ore, +1 brick; city -> +2 ore, +2 brick)
+    let vl = m.createSettlersState(rng, 0, 2, 'volcano');
+    const volcHex = vl.hexes.find((h) => h.terrain === 'volcano')!;
+    expect(volcHex.q).toBe(0);
+    expect(volcHex.r).toBe(0);
+    const vIdx = vl.vertices.findIndex((v) => v.adjacentHexIds.includes(volcHex.id));
+    vl = {
+      ...vl,
+      phase: 'roll',
+      robberHexId: volcHex.id === 0 ? 1 : 0,
+      vertices: vl.vertices.map((v, i) => (i === vIdx ? { ...v, owner: 0, building: 'city' as const } : v)),
+      resources: [{ wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 }, { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 }],
+    };
+    const vd1 = Math.floor(volcHex.number! / 2);
+    const vd2 = volcHex.number! - vd1;
+    const afterVolc = m.rollSettlersDice(vl, vd1, vd2);
+    expect(afterVolc.resources[0].ore).toBeGreaterThanOrEqual(2);
+    expect(afterVolc.resources[0].brick).toBeGreaterThanOrEqual(2);
+  });
+
+  it('knights Defender +1 VP win finishes game cleanly on raid roll', async () => {
+    const m = await load();
+    let s = m.createSettlersState(makeSeededRng(11), 0, 2, 'knights');
+    // Put player 0 at 9 VP (winVp = 10), 1 knight defending 1 city, raid imminent
+    s = {
+      ...s,
+      phase: 'roll',
+      raidIn: 1,
+      knights: [1, 0],
+      bonusVp: [7, 0],
+      vertices: s.vertices.map((v, i) => (i === 0 ? { ...v, owner: 0, building: 'city' as const } : v)),
+    };
+    const after = m.rollSettlersDice(s, 2, 3);
+    expect(after.phase).toBe('finished');
+    expect(after.winner).toBe(0);
+    expect(after.raidIn).toBe(0);
+  });
+
+  it('voyage logs ship launches and outer-isle discovery bonus', async () => {
+    const m = await load();
+    const s = m.createSettlersState(makeSeededRng(5), 0, 2, 'voyage');
+    const shipEdge = s.edges.find((e) => m.isShipEdge(s, e.id))!;
+    const readyShip = {
+      ...s,
+      phase: 'build' as const,
+      resources: [{ wood: 2, brick: 2, sheep: 2, wheat: 2, ore: 2 }, { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 }],
+      vertices: s.vertices.map((v) => (v.id === shipEdge.v1 ? { ...v, owner: 0, building: 'settlement' as const } : v)),
+    };
+    const afterShip = m.placeRoad(readyShip, shipEdge.id, ['Alice', 'Bob']);
+    expect(afterShip.log[0]).toContain('launched a ship');
+  });
+
+  it('stepSettlersBot completes setup and advances turns across editions', async () => {
+    const m = await load();
+    for (const ed of ['classic', 'voyage', 'knights', 'blitz'] as const) {
+      const rng = makeSeededRng(17);
+      let s = m.createSettlersState(rng, 0, 2, ed);
+      for (let i = 0; i < 24 && s.phase !== 'finished'; i++) {
+        const res = m.stepSettlersBot(s, ['Bot A', 'Bot B'], rng);
+        expect(res.next).toBeDefined();
+        s = res.next;
+      }
+      expect(s.setupStep).toBe(s.setupOrder.length);
+    }
+  });
+});
+
+describe('Codenames AI bot helpers', () => {
+  it('generates legal clues and valid guesses in both classic and duet modes', async () => {
+    const cn = await import('../games/codenames.js');
+    const rng = makeSeededRng(55);
+    for (const mode of ['classic', 'duet'] as const) {
+      const s = cn.createCodenamesState(mode, mode === 'classic' ? 123456 : 654321);
+      const clue = cn.generateCodenamesBotClue(s, rng);
+      expect(cn.codenamesClueProblem(s, clue.word)).toBeNull();
+      const clued = cn.submitCodenamesClue(s, clue.word, clue.count);
+      const guess = cn.chooseCodenamesBotGuess(clued, rng);
+      if (guess === 'stop') {
+        expect(cn.canEndCodenamesTurn(clued)).toBe(true);
+      } else {
+        expect(cn.canGuessCodenamesCard(clued, guess)).toBe(true);
+      }
+    }
+  });
 });

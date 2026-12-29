@@ -62,6 +62,7 @@ import {
 } from './sceneUtils';
 import { sfx } from './soundFx';
 import { addDioramas } from './tycoonDiorama';
+import { THEME_TOKENS, createToken, type TokenId } from './tycoonTokens';
 import { cottageGeometry, paintedMaterial } from './miniatures';
 import { addThemeScenery, paintCenterScene } from './tycoonScenery';
 import { TYCOON_SKINS, isTycoonSkin, skinText, skinTiles } from '@shared/games/tycoonSkins';
@@ -74,6 +75,8 @@ interface TycoonBoard3DProps {
   onFinish: (result: ArcadeGameResult) => void;
   resetToken: number;
   theme?: TycoonTheme;
+  /** One playing piece per player. */
+  tokens?: TokenId[];
 }
 
 const CELL = 1.02;
@@ -85,10 +88,10 @@ function tileWorldPos(index: number, playerIndex = -1, y = 0.2): THREE.Vector3 {
   let oz = 0;
   if (playerIndex >= 0) {
     const offsets: Array<[number, number]> = [
-      [-0.2, -0.2],
-      [0.2, -0.2],
-      [-0.2, 0.2],
-      [0.2, 0.2],
+      [-0.24, -0.22],
+      [0.24, -0.22],
+      [-0.24, 0.24],
+      [0.24, 0.24],
     ];
     [ox, oz] = offsets[playerIndex % 4];
   }
@@ -214,65 +217,6 @@ function createHouseModel(geo: THREE.BufferGeometry, mat: THREE.Material): THREE
   return m;
 }
 
-function createToken(player: ArcadePlayer): THREE.Group {
-  const g = new THREE.Group();
-  const mat = new THREE.MeshPhysicalMaterial({
-    color: player.colorHex,
-    roughness: 0.3,
-    metalness: 0.1,
-    clearcoat: 0.85,
-  });
-  const pewter = new THREE.MeshStandardMaterial({
-    color: new THREE.Color('#c9c4ba').lerp(new THREE.Color(player.colorHex), 0.12),
-    metalness: 1,
-    roughness: 0.3,
-  });
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.21, 0.09, 20), mat);
-  base.position.y = 0.045;
-  base.castShadow = true;
-  const ring = new THREE.Mesh(
-    new THREE.TorusGeometry(0.21, 0.022, 8, 24),
-    new THREE.MeshStandardMaterial({ color: player.colorHex, emissive: player.colorHex, emissiveIntensity: 0.6 }),
-  );
-  ring.rotation.x = Math.PI / 2;
-  ring.position.y = 0.02;
-  g.add(base, ring);
-
-  if (player.index % 4 === 0) {
-    // Classic Top Hat
-    const mid = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 0.3, 18), pewter);
-    mid.position.y = 0.22;
-    mid.castShadow = true;
-    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.045, 18), pewter);
-    brim.position.y = 0.11;
-    g.add(mid, brim);
-  } else if (player.index % 4 === 1) {
-    // Faceted Royal Gem
-    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 0), pewter);
-    gem.position.y = 0.3;
-    gem.castShadow = true;
-    g.add(gem);
-  } else if (player.index % 4 === 2) {
-    // Miniature Yacht
-    const hull = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.1, 0.32), pewter);
-    hull.position.y = 0.14;
-    hull.castShadow = true;
-    const sail = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.32, 3), pewter);
-    sail.position.y = 0.32;
-    sail.castShadow = true;
-    g.add(hull, sail);
-  } else {
-    // Vintage Racer
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.11, 0.32), pewter);
-    body.position.y = 0.15;
-    body.castShadow = true;
-    const cab = new THREE.Mesh(new THREE.SphereGeometry(0.09, 12, 10), pewter);
-    cab.position.set(0, 0.22, -0.02);
-    g.add(body, cab);
-  }
-  return g;
-}
-
 export function TycoonBoard3D({
   players,
   options,
@@ -280,6 +224,7 @@ export function TycoonBoard3D({
   onFinish,
   resetToken,
   theme = 'classic',
+  tokens: pieces = THEME_TOKENS[theme],
 }: TycoonBoard3DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const tiles = useMemo(() => skinTiles(theme), [theme]);
@@ -405,7 +350,7 @@ export function TycoonBoard3D({
     if (!container) return;
 
     const look = BOARD_LOOKS[theme];
-    const ctx = createTabletopScene(container, look.studio, true, 9.4);
+    const ctx = createTabletopScene(container, look.studio, true, 9.4, 'tycoon');
     const { scene, camera, renderer } = ctx;
 
     const base = new THREE.Mesh(
@@ -583,8 +528,10 @@ export function TycoonBoard3D({
       }
     };
 
-    const tokens = players.map((pl) => createToken(pl));
+    const tokens = players.map((pl) => createToken(pieces[pl.index] ?? THEME_TOKENS[theme][pl.index], pl.colorHex));
     tokens.forEach((tk, i) => {
+      tk.scale.setScalar(1.12);
+      tk.children[1].scale.setScalar(1.3); // the figure, so it reads from across the table
       tk.position.copy(tileWorldPos(0, i, 0.17));
       scene.add(tk);
     });

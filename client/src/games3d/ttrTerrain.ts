@@ -57,14 +57,18 @@ export function buildRailwayRelief(
   const town = (x: number, z: number) => Math.min(...cities.map((c) => Math.hypot(c.x - x, c.z - z)));
 
   /** Height above the land plane, already flattened under track and towns. */
-  const hills = (x: number, z: number, land: number, clear: number) => {
+  const hills = (x: number, z: number, land: number) => {
+    if (land <= 0.55) return 0;
+    const clear = clearance(x, z);
+    if (clear <= 0.17) return 0;
+    const open = smooth(0.17, 0.46, clear) * smooth(0.34, 0.62, town(x, z)) * smooth(0.55, 1, land);
+    if (open === 0) return 0;
     let range = 0;
     for (const [pts, width, height] of RANGES[edition]) {
       let d = 9;
       for (let i = 0; i < pts.length - 1; i++) d = Math.min(d, segDist(x, z, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]));
       range = Math.max(range, height * smooth(width, width * 0.15, d));
     }
-    const open = smooth(0.17, 0.46, clear) * smooth(0.34, 0.62, town(x, z)) * smooth(0.55, 1, land);
     return open * (range * (0.12 + ridge2(x * 2.3, z * 2.3 + 5)) + 0.09 * fbm2(x * 1.6, z * 1.6));
   };
 
@@ -82,7 +86,7 @@ export function buildRailwayRelief(
     const x = pos.getX(i);
     const z = pos.getZ(i);
     const land = sampleLand(mask, x, z);
-    const h = hills(x, z, land, clearance(x, z));
+    const h = hills(x, z, land);
     heights[i] = h;
     pos.setY(i, SEA_Y + (LAND_Y - SEA_Y) * smooth(0.25, 0.75, land) + h + land * 0.012 * (fbm2(x * 5, z * 5) - 0.5));
     c.setScalar(1).lerp(rock, smooth(0.08, 0.24, h) * 0.9).lerp(snow, smooth(0.31, 0.42, h + 0.12 * fbm2(x * 7, z * 7)));
@@ -99,7 +103,7 @@ export function buildRailwayRelief(
   group.add(relief);
 
   const groundAt = (x: number, z: number) =>
-    LAND_Y + hills(x, z, sampleLand(mask, x, z), clearance(x, z)) - 0.012;
+    LAND_Y + hills(x, z, sampleLand(mask, x, z)) - 0.012;
 
   const rnd = seeded(edition.length * 131);
   const dusk = night ? 0.6 : 1;
